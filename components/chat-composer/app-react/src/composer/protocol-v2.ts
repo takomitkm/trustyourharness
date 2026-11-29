@@ -332,6 +332,13 @@ function expectBoolean(value: unknown, field: string): boolean {
   return value;
 }
 
+function optionalString(value: unknown, field: string): string | undefined {
+  // Rust Option<String> 的 serde 形状是 null（不是缺席）——统一归一为 undefined。
+  if (value === undefined || value === null) return undefined;
+  return expectString(value, field);
+}
+
+
 /** 协议版本闸门（§4.1）：不匹配明确失败。 */
 export function assertProtocolVersion(protocol_version: unknown, supported = 2): void {
   if (protocol_version !== supported) {
@@ -436,7 +443,7 @@ export function parseComposerContent(value: unknown): ComposerContentDtoV2 {
       name: expectString(asset.name, "asset.name"),
       media_type: expectString(asset.media_type, "asset.media_type"),
       size_bytes: expectNumber(asset.size_bytes, "asset.size_bytes"),
-      alt: asset.alt === undefined ? undefined : expectString(asset.alt, "asset.alt"),
+      alt: optionalString(asset.alt, "asset.alt"),
       send_as_file: expectBoolean(asset.send_as_file, "asset.send_as_file"),
       availability:
         asset.availability === "available" || asset.availability === "missing"
@@ -448,7 +455,7 @@ export function parseComposerContent(value: unknown): ComposerContentDtoV2 {
     references: (value.references as Record<string, unknown>[]).map((reference) => ({
       id: expectString(reference.id, "reference.id"),
       kind: expectString(reference.kind, "reference.kind"),
-      label: reference.label === undefined ? undefined : expectString(reference.label, "reference.label"),
+      label: optionalString(reference.label, "reference.label"),
       value: reference.value as JsonValueV2,
     })),
   };
@@ -582,13 +589,11 @@ export function parseSnapshotDto(value: unknown): SnapshotDtoV2 {
         content: parseComposerContent(submission.content),
         status: expectString(submission.status, "submission.status") as SubmissionStatusDtoV2,
         delivery: expectString(submission.delivery, "submission.delivery") as DeliveryDtoV2,
-        attempt_id: submission.attempt_id === undefined
-          ? undefined
-          : expectString(submission.attempt_id, "submission.attempt_id"),
+        attempt_id: optionalString(submission.attempt_id, "submission.attempt_id"),
         attempts: expectNumber(submission.attempts, "submission.attempts"),
         created_at_ms: expectNumber(submission.created_at_ms, "submission.created_at_ms"),
-        reason: submission.reason === undefined ? undefined : expectString(submission.reason, "submission.reason"),
-        receipt: submission.receipt === undefined
+        reason: optionalString(submission.reason, "submission.reason"),
+        receipt: submission.receipt == null
           ? undefined
           : {
               message_id: expectString((submission.receipt as Record<string, unknown>).message_id, "receipt.message_id"),
@@ -596,9 +601,7 @@ export function parseSnapshotDto(value: unknown): SnapshotDtoV2 {
               turn_id: expectString((submission.receipt as Record<string, unknown>).turn_id, "receipt.turn_id"),
             },
       })),
-      active_turn_id: scope.active_turn_id === undefined
-        ? undefined
-        : expectString(scope.active_turn_id, "scope.active_turn_id"),
+      active_turn_id: optionalString(scope.active_turn_id, "scope.active_turn_id"),
       finished_turn_ids: (scope.finished_turn_ids as unknown[]).map((turn) =>
         expectString(turn, "scope.finished_turn_ids[]"),
       ),
@@ -692,11 +695,11 @@ export function parsePersistedContent(value: unknown): PersistedComposerContentV
     },
     assets: (value.assets as Record<string, unknown>[]).map((asset) => ({
       id: expectString(asset.id, "asset.id"),
-      blob_hash: asset.blob_hash === undefined ? undefined : expectString(asset.blob_hash, "asset.blob_hash"),
+      blob_hash: optionalString(asset.blob_hash, "asset.blob_hash"),
       name: expectString(asset.name, "asset.name"),
       media_type: expectString(asset.media_type, "asset.media_type"),
       size_bytes: expectNumber(asset.size_bytes, "asset.size_bytes"),
-      alt: asset.alt === undefined ? undefined : expectString(asset.alt, "asset.alt"),
+      alt: optionalString(asset.alt, "asset.alt"),
       send_as_file: expectBoolean(asset.send_as_file, "asset.send_as_file"),
       availability: asset.availability === "available" || asset.availability === "missing"
         ? asset.availability
@@ -708,7 +711,7 @@ export function parsePersistedContent(value: unknown): PersistedComposerContentV
     references: (value.references as Record<string, unknown>[]).map((reference) => ({
       id: expectString(reference.id, "reference.id"),
       kind: expectString(reference.kind, "reference.kind"),
-      label: reference.label === undefined ? undefined : expectString(reference.label, "reference.label"),
+      label: optionalString(reference.label, "reference.label"),
       value: reference.value as JsonValueV2,
       version: expectNumber(reference.version, "reference.version"),
     })),
@@ -745,16 +748,12 @@ export function parsePersistedEnvelope(value: unknown): PersistedEnvelopeV1 {
         content: parsePersistedContent(submission.content),
         delivery: expectString(submission.delivery, "submission.delivery") as "start" | "steer",
         status: expectString(submission.status, "submission.status") as SubmissionStatusDtoV2,
-        queued_for_turn_id: submission.queued_for_turn_id === undefined
-          ? undefined
-          : expectString(submission.queued_for_turn_id, "submission.queued_for_turn_id"),
-        attempt_id: submission.attempt_id === undefined
-          ? undefined
-          : expectString(submission.attempt_id, "submission.attempt_id"),
+        queued_for_turn_id: optionalString(submission.queued_for_turn_id, "submission.queued_for_turn_id"),
+        attempt_id: optionalString(submission.attempt_id, "submission.attempt_id"),
         attempts: expectNumber(submission.attempts, "submission.attempts"),
         created_at_ms: expectNumber(submission.created_at_ms, "submission.created_at_ms"),
-        reason: submission.reason === undefined ? undefined : expectString(submission.reason, "submission.reason"),
-        receipt: submission.receipt === undefined
+        reason: optionalString(submission.reason, "submission.reason"),
+        receipt: submission.receipt == null
           ? undefined
           : {
               message_id: expectString((submission.receipt as Record<string, unknown>).message_id, "receipt.message_id"),
@@ -762,17 +761,13 @@ export function parsePersistedEnvelope(value: unknown): PersistedEnvelopeV1 {
               turn_id: expectString((submission.receipt as Record<string, unknown>).turn_id, "receipt.turn_id"),
             },
       })),
-      active_turn_id: payload.active_turn_id === undefined
-        ? undefined
-        : expectString(payload.active_turn_id, "payload.active_turn_id"),
+      active_turn_id: optionalString(payload.active_turn_id, "payload.active_turn_id"),
       finished_turn_ids: (payload.finished_turn_ids as unknown[]).map((turn) =>
         expectString(turn, "payload.finished_turn_ids[]"),
       ),
       pending_receipts: (payload.pending_receipts as Record<string, unknown>[]).map((pending) => ({
         message_id: expectString(pending.message_id, "pending.message_id"),
-        attempt_id: pending.attempt_id === undefined
-          ? undefined
-          : expectString(pending.attempt_id, "pending.attempt_id"),
+        attempt_id: optionalString(pending.attempt_id, "pending.attempt_id"),
         result: parseDeliveryResult(pending.result),
       })),
       created_at_ms: expectNumber(payload.created_at_ms, "payload.created_at_ms"),
@@ -799,7 +794,7 @@ export function parseEffectDto(value: unknown): EffectDtoV2 {
         message_id: expectString(value.message_id, "deliver.message_id"),
         attempt_id: expectString(value.attempt_id, "deliver.attempt_id"),
         delivery: expectString(value.delivery, "deliver.delivery") as DeliveryDtoV2,
-        turn_id: value.turn_id === undefined ? undefined : expectString(value.turn_id, "deliver.turn_id"),
+        turn_id: optionalString(value.turn_id, "deliver.turn_id"),
         content: parseComposerContent(value.content),
       };
     case "schedule_timeout":
