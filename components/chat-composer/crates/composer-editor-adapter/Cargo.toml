@@ -1,0 +1,15 @@
+[package]
+name = "composer-editor-adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Editor adapters over the editor-agnostic contract (Phase C): taino first, Lexical island in TS"
+
+[dependencies]
+composer-core = { path = "../composer-core" }
+composer-host = { path = "../composer-host" }
+taino-edit-core = "0.7"
+taino-edit-extensions = "0.7"
+serde.workspace = true
+serde_json.workspace = true
