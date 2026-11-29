@@ -50,7 +50,7 @@ function richContent(): ComposerContentJson {
           type: "paragraph",
           id: "n1",
           children: [
-            { type: "text", id: "n1:t0", text: "参照 " },
+            { type: "text", id: "n1:t0", text: "参照 ", marks: [] },
             {
               type: "mention",
               id: "n1:m0",
