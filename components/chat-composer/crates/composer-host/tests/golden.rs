@@ -7,21 +7,17 @@
 //! 再生成：`GOLDEN_UPDATE=1 cargo test -p composer-host --test golden`
 //! （改动 DTO 形状时必须同步重生成并复核 TS 侧）。
 
-use composer_bridge_protocol::v2::common::{BusyEnterDtoV2, DraftVersionDto, SubmissionStatusDtoV2};
+use composer_bridge_protocol::v2::common::DraftVersionDto;
 use composer_bridge_protocol::v2::content::{
     AssetAvailabilityDto, AssetDto, BlockNodeDto, ComposerContentDto, ComposerDocumentDto,
     InlineNodeDto, ReferenceDto, TextMarkDto,
 };
-use composer_bridge_protocol::v2::effect::{EffectDtoV2, PERSIST_PAYLOAD_FORMAT_V1};
+use composer_bridge_protocol::v2::effect::PERSIST_PAYLOAD_FORMAT_V1;
 use composer_bridge_protocol::v2::event::ComposerEventDtoV2;
 use composer_bridge_protocol::v2::outcome::{
-    DeliveryDto, DeliveryResultDto, EffectOutcomeDtoV2, ReceiptDto,
-};
-use composer_bridge_protocol::v2::snapshot::{
-    DraftViewDto, RuntimeViewDto, ScopeSnapshotDto, SnapshotDtoV2, SubmissionViewDto,
+    DeliveryResultDto, EffectOutcomeDtoV2, ReceiptDto,
 };
 use composer_bridge_protocol::v2::{AckRequestDto, BridgeRequestDto};
-use composer_core::content::ComposerContent;
 use composer_core::ids::{
     AttemptId, Delivery, GenerationId, MessageId, Receipt, ScopeId, TurnId,
 };
@@ -32,74 +28,6 @@ use composer_host::mapper::{
 use composer_host::persistence::{encode_scope, persist_payload_format};
 use composer_runtime::{BusyEnter, Effect};
 use std::path::PathBuf;
-
-/// 富文本样本：多段 + 加粗 + 附件（正文内）+ Mention 引用（结构化 value）。
-fn rich_content() -> ComposerContent {
-    let mut content = ComposerContent {
-        document: composer_core::content::ComposerDocument {
-            version: 1,
-            blocks: vec![
-                composer_core::content::BlockNode::Paragraph {
-                    id: composer_core::ids::DocumentNodeId::new("n0"),
-                    children: vec![
-                        composer_core::content::InlineNode::Text {
-                            id: composer_core::ids::DocumentNodeId::new("n0:t0"),
-                            text: "看这张图".into(),
-                            marks: vec![composer_core::content::TextMark::Bold],
-                        },
-                        composer_core::content::InlineNode::Attachment {
-                            id: composer_core::ids::DocumentNodeId::new("n0:a0"),
-                            asset_id: composer_core::ids::AssetId::new("asset-001"),
-                        },
-                    ],
-                },
-                composer_core::content::BlockNode::Paragraph {
-                    id: composer_core::ids::DocumentNodeId::new("n1"),
-                    children: vec![
-                        composer_core::content::InlineNode::Text {
-                            id: composer_core::ids::DocumentNodeId::new("n1:t0"),
-                            text: "参照 ".into(),
-                            marks: Vec::new(),
-                        },
-                        composer_core::content::InlineNode::Mention {
-                            id: composer_core::ids::DocumentNodeId::new("n1:m0"),
-                            reference_id: composer_core::ids::ReferenceId::new("ref-001"),
-                            label: "main.rs:L20".into(),
-                        },
-                    ],
-                },
-                composer_core::content::BlockNode::Quote {
-                    id: composer_core::ids::DocumentNodeId::new("n2"),
-                    children: vec![composer_core::content::BlockNode::Paragraph {
-                        id: composer_core::ids::DocumentNodeId::new("n2:p0"),
-                        children: vec![composer_core::content::InlineNode::Text {
-                            id: composer_core::ids::DocumentNodeId::new("n2:p0:t0"),
-                            text: "引用块".into(),
-                            marks: vec![composer_core::content::TextMark::Italic],
-                        }],
-                    }],
-                },
-            ],
-        },
-        assets: vec![composer_core::content::AssetDescriptor {
-            id: composer_core::ids::AssetId::new("asset-001"),
-            name: "diagram.png".into(),
-            media_type: "image/png".into(),
-            size_bytes: 2048,
-            alt: Some("架构图".into()),
-            send_as_file: false,
-            availability: composer_core::content::AssetAvailability::Available,
-        }],
-        references: vec![composer_core::content::ReferenceDescriptor {
-            id: composer_core::ids::ReferenceId::new("ref-001"),
-            kind: "code-comment".into(),
-            label: Some("main.rs:L20".into()),
-            value: serde_json::json!({ "path": "src/main.rs", "line": 20 }),
-        }],
-    };
-    content.validate().expect("golden 样本必须合法");
-    content
-}
 
 fn content_dto() -> ComposerContentDto {
     ComposerContentDto {
