@@ -396,6 +396,64 @@ impl ComposerDocument {
     }
 }
 
+impl ComposerContent {
+    /// 旧纯文本快照 → 结构化内容（Phase B 接线的转换半区）。
+    ///
+    /// 身份纪律：`attachment_ids` 原样保留为 AssetId——旧格式不含附件元数据，
+    /// **不得编造**（name/media_type 留空、size=0、availability=Missing）；
+    /// `reference_ids` 保留原 ID 并标记未解析（kind="unresolved"、value=null），
+    /// 禁静默删除。Blob 字节在宿主 AssetStore（Phase C），永不进内容模型。
+    pub fn from_snapshot(snapshot: &crate::state::Snapshot) -> Self {
+        let mut assets = Vec::with_capacity(snapshot.attachment_ids.len());
+        for id in &snapshot.attachment_ids {
+            assets.push(AssetDescriptor {
+                id: AssetId::new(id.as_str()),
+                name: String::new(),
+                media_type: String::new(),
+                size_bytes: 0,
+                alt: None,
+                send_as_file: false,
+                availability: AssetAvailability::Missing,
+            });
+        }
+        let mut references = Vec::with_capacity(snapshot.reference_ids.len());
+        for id in &snapshot.reference_ids {
+            references.push(ReferenceDescriptor {
+                id: ReferenceId::new(id.as_str()),
+                kind: "unresolved".into(),
+                label: None,
+                value: JsonValue::Null,
+            });
+        }
+        ComposerContent {
+            document: Self::from_plain_text(snapshot.text.as_str()).document,
+            assets,
+            references,
+        }
+    }
+
+    /// 结构化内容 → 旧纯文本快照（恢复路径的降级投影）。
+    ///
+    /// 正文 = `plain_text()`（Document 的派生投影，§2.7）；附件/引用只保留
+    /// 逻辑身份清单——富文本形状在此方向丢失是**有意的**（旧运行形状就是纯文本），
+    /// 身份（AssetId/ReferenceId）一一保留，供宿主 AssetStore 对照。
+    pub fn to_snapshot(&self) -> crate::state::Snapshot {
+        crate::state::Snapshot {
+            text: self.plain_text(),
+            attachment_ids: self
+                .assets
+                .iter()
+                .map(|asset| asset.id.as_str().to_string())
+                .collect(),
+            reference_ids: self
+                .references
+                .iter()
+                .map(|reference| reference.id.as_str().to_string())
+                .collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,5 +697,83 @@ mod tests {
         );
         assert!(content.validate().is_ok());
         assert_eq!(content.plain_text(), "引文");
+    }
+
+    // ————— Snapshot ↔ ComposerContent（Phase B 接线转换）—————
+
+    #[test]
+    fn from_snapshot_preserves_ids_and_marks_missing() {
+        let snapshot = crate::state::Snapshot {
+            text: "你好".into(),
+            attachment_ids: vec!["asset-001".into()],
+            reference_ids: vec!["ref-001".into()],
+        };
+        let content = ComposerContent::from_snapshot(&snapshot);
+        // 附件元数据缺失不编造：身份保留、可用性诚实标 Missing。
+        assert_eq!(content.assets.len(), 1);
+        assert_eq!(content.assets[0].id.as_str(), "asset-001");
+        assert_eq!(content.assets[0].availability, AssetAvailability::Missing);
+        assert_eq!(content.assets[0].name, "");
+        // 引用保留原 ID + 未解析状态，不静默删除。
+        assert_eq!(content.references.len(), 1);
+        assert_eq!(content.references[0].id.as_str(), "ref-001");
+        assert_eq!(content.references[0].kind, "unresolved");
+        assert!(content.validate().is_ok());
+        assert_eq!(content.plain_text(), "你好");
+    }
+
+    #[test]
+    fn snapshot_roundtrip_keeps_text_and_identity() {
+        let original = crate::state::Snapshot {
+            text: "第一行\n第二行".into(),
+            attachment_ids: vec!["a".into(), "b".into()],
+            reference_ids: vec!["r".into()],
+        };
+        let content = ComposerContent::from_snapshot(&original);
+        let back = content.to_snapshot();
+        assert_eq!(back, original);
+    }
+
+    #[test]
+    fn to_snapshot_from_rich_content_projects_plain_text_and_ids() {
+        let mut content = content_with(
+            vec![
+                BlockNode::Paragraph {
+                    id: DocumentNodeId::new("n0"),
+                    children: vec![
+                        InlineNode::Text {
+                            id: DocumentNodeId::new("n0:t"),
+                            text: "看".into(),
+                            marks: vec![TextMark::Bold],
+                        },
+                        InlineNode::Attachment {
+                            id: DocumentNodeId::new("n0:a"),
+                            asset_id: AssetId::new("a1"),
+                        },
+                    ],
+                },
+                BlockNode::Paragraph {
+                    id: DocumentNodeId::new("n1"),
+                    children: vec![InlineNode::Mention {
+                        id: DocumentNodeId::new("n1:m"),
+                        reference_id: ReferenceId::new("r1"),
+                        label: "main.rs:L20".into(),
+                    }],
+                },
+            ],
+            vec![asset("a1")],
+        );
+        // Mention 的正向引用必须成立：补上引用清单项（与 validate 纪律一致）。
+        content.references.push(ReferenceDescriptor {
+            id: ReferenceId::new("r1"),
+            kind: "code-comment".into(),
+            label: Some("main.rs:L20".into()),
+            value: serde_json::json!({ "path": "src/main.rs", "line": 20 }),
+        });
+        assert!(content.validate().is_ok());
+        let snapshot = content.to_snapshot();
+        assert_eq!(snapshot.text, "看\nmain.rs:L20");
+        assert_eq!(snapshot.attachment_ids, vec!["a1".to_string()]);
+        assert_eq!(snapshot.reference_ids, vec!["r1".to_string()]);
     }
 }

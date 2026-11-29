@@ -12,9 +12,16 @@
 
 pub mod content;
 pub mod envelope;
+pub mod legacy;
 pub mod scope;
 
 pub use envelope::{PersistedEnvelopeV1, PERSISTED_FORMAT, PERSISTED_FORMAT_VERSION_V1};
+pub use legacy::{
+    migrate_legacy_scope, LegacyAssetMeta, LegacyAssetResolver, LegacyDeliveryResultV1,
+    LegacyDraftV1, LegacyMigration, LegacyMigrationError, LegacyMigrationReport,
+    LegacyPendingReceiptV1, LegacyReceiptV1, LegacyScopeStateV1, LegacySnapshotV1,
+    LegacySubmissionV1, LEGACY_SCHEMA_V1,
+};
 pub use scope::{
     PersistedDeliveryResultV1, PersistedDeliveryV1, PersistedDraftV1, PersistedReceiptV1,
     PersistedScopeV1, PersistedStatusV1, PersistedSubmissionV1,

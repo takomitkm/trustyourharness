@@ -11,6 +11,18 @@
 //! 平台适配层用串行任务队列包裹（与 WasmEngine 的 enqueue 同款语义），
 //! Runtime 侧的 inflight/超时/幂等逻辑不感知执行延迟。
 
+pub mod mapper;
+pub mod persistence;
+
+pub use mapper::{
+    domain_effect_to_dto, domain_to_content_dto, domain_to_persisted_payload,
+    domain_to_snapshot_dto, dto_outcome_to_domain_event, MapperError, PersistPayload, RuntimeInputs,
+};
+pub use persistence::{
+    decode_scope, decode_scope_auto, encode_scope, persisted_to_domain, domain_to_persisted,
+    PersistenceError, ScopeDecodeSource,
+};
+
 use composer_core::ids::{AttemptId, Delivery, DeliveryResult, MessageId, TurnId};
 use composer_core::state::ScopeState;
 use composer_runtime::{Clock, Effect, Event, IdGen, Runtime, RuntimeConfig};

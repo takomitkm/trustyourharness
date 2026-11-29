@@ -9,3 +9,7 @@ description = "Composer host adapter: typed event/effect dispatch over composer-
 [dependencies]
 composer-core = { path = "../composer-core" }
 composer-runtime = { path = "../composer-runtime" }
+composer-session-format = { path = "../composer-session-format" }
+composer-bridge-protocol = { path = "../composer-bridge-protocol" }
+serde.workspace = true
+serde_json.workspace = true
