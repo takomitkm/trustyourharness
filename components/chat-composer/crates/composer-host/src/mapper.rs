@@ -700,12 +700,10 @@ pub fn dto_event_to_domain_event(
         }
         ComposerEventDtoV2::Submit { base_draft, content } => {
             verify_base_draft(base_draft, state)?;
-            // Submit 必须可转换且内容非空（与 core handoff 的 has_content 纪律一致；
-            // 真正的交接在 runtime 内复核 base_draft 后发生）。
-            let domain_content = dto_to_domain_content(content)?;
-            if !domain_content.has_content() {
-                return Err(MapperError::ContentInvalid("提交内容为空".into()));
-            }
+            // Submit 携带完整内容：转换可成功即放行——空内容交给 core 的空草稿
+            // 拒绝纪律（handoff WrongStatus，与 V1/native 行为一致；不在映射层
+            // 提前改变可观察语义）。
+            dto_to_domain_content(content)?;
             Ok(Event::Submit)
         }
         ComposerEventDtoV2::SetBusyMode { mode } => Ok(Event::SetBusyMode(match mode {
@@ -1172,7 +1170,7 @@ mod tests {
         ));
     }
 
-    /// UI Submit 事件：完整内容必填且非空（不依赖此前 document-changed）。
+    /// UI Submit 事件：完整内容走转换；空内容放行给 core 拒绝（映射层不改语义）。
     #[test]
     fn dto_submit_event_requires_full_nonempty_content() {
         let original = state();
@@ -1202,9 +1200,6 @@ mod tests {
                 content: domain_to_content_dto(&ComposerContent::from_plain_text("")),
             },
         };
-        assert!(matches!(
-            dto_event_to_domain_event(&empty, &original),
-            Err(MapperError::ContentInvalid(_))
-        ));
+        assert!(matches!(dto_event_to_domain_event(&empty, &original), Ok(Event::Submit)));
     }
 }

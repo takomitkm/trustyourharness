@@ -16,6 +16,8 @@
 //!   wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/composer_bridge_wasm.wasm
 //!   node verify/wasm-smoke.mjs
 
+pub mod v2;
+
 use composer_bridge_protocol::{BridgeCore, ComposerEventDto, EffectOutcomeDto};
 use composer_core::ids::{GenerationId, ScopeId};
 use composer_core::state::ScopeState;
@@ -100,4 +102,89 @@ fn next_id() -> String {
     });
     let random = (js_sys::Math::random() * 4_294_967_295.0) as u32;
     format!("w-{random:08x}-{}", seq)
+}
+
+// ————— V2 门面（Phase D：所有 Host 统一 V2 协议；V1 方法保留至 app-react 迁移）—————
+
+/// V2 wasm 门面：恢复走 codec（新格式直读 + legacy 显式迁移），事件/回执/快照
+/// 全部 V2 DTO。见 [`v2::BridgeV2Core`]。
+#[wasm_bindgen]
+pub struct WasmBridgeV2 {
+    core: v2::BridgeV2Core,
+}
+
+#[wasm_bindgen]
+impl WasmBridgeV2 {
+    /// state_json = Option<String>：新格式（信封）直读；旧格式（ScopeState serde
+    /// 直存）显式迁移；None 全新会话。失败明示（不静默清数据）。
+    #[wasm_bindgen(constructor)]
+    pub fn new(scope: String, state_json: Option<String>) -> Result<WasmBridgeV2, JsValue> {
+        let scope_id = ScopeId::new(scope);
+        let config = RuntimeConfig {
+            scope: scope_id.clone(),
+            send_timeout_ms: 1500,
+        };
+        let state = match state_json {
+            Some(json) => match composer_host::persistence::decode_scope_auto(json.as_bytes()) {
+                Ok(source) => match source {
+                    composer_host::persistence::ScopeDecodeSource::NewFormat(state) => state,
+                    composer_host::persistence::ScopeDecodeSource::LegacyMigrated { state, report } => {
+                        // 迁移报告不打印（bridge-wasm 无 web-sys 依赖）；调用方可经
+                        // dispatch 后的快照对照，报告语义由 decode_scope_auto 测试覆盖。
+                        let _ = report;
+                        state
+                    }
+                },
+                Err(error) => {
+                    return Err(JsValue::from(format!("invalid persisted state: {error}")));
+                }
+            },
+            None => ScopeState::new(scope_id, GenerationId::new("gen-0")),
+        };
+        Ok(WasmBridgeV2 {
+            core: v2::BridgeV2Core::new(config, state, Box::new(now_ms), Box::new(next_id)),
+        })
+    }
+
+    /// V2 只读快照（SnapshotDtoV2 JSON——无 ScopeState 直通）。
+    pub fn snapshot(&self) -> String {
+        serde_json::to_string(&self.core_snapshot()).expect("snapshot serializes")
+    }
+
+    /// V2 请求（BridgeRequestDto JSON）→ DispatchResultV2 JSON。
+    pub fn dispatch(&mut self, request_json: &str) -> Result<String, JsValue> {
+        let request: composer_bridge_protocol::v2::BridgeRequestDto = serde_json::from_str(request_json)
+            .map_err(|error| JsValue::from(format!("invalid request: {error}")))?;
+        self.core
+            .dispatch_v2(request)
+            .map(|result| serde_json::to_string(&result).expect("result serializes"))
+            .map_err(|error| JsValue::from(error))
+    }
+
+    /// V2 回执（AckRequestDto JSON）→ DispatchResultV2 JSON；UnknownRef/
+    /// OutcomeMismatch/身份不符以 Err 字符串返回。
+    pub fn ack(&mut self, ack_json: &str) -> Result<String, JsValue> {
+        let ack: composer_bridge_protocol::v2::AckRequestDto =
+            serde_json::from_str(ack_json).map_err(|error| JsValue::from(format!("invalid ack: {error}")))?;
+        self.core
+            .ack_v2(ack)
+            .map(|result| serde_json::to_string(&result).expect("result serializes"))
+            .map_err(|error| JsValue::from(error))
+    }
+
+    pub fn pending_count(&self) -> u32 {
+        self.core.pending_effect_count() as u32
+    }
+
+    pub fn persist_revision(&self) -> u32 {
+        self.core.persist_revision() as u32
+    }
+}
+
+impl WasmBridgeV2 {
+    fn core_snapshot(&self) -> composer_bridge_protocol::v2::snapshot::SnapshotDtoV2 {
+        // BridgeV2Core 的快照经 dispatch_v2 之外的只读面：直接用 mapper 组装。
+        // （revision 用 core 内部计数——经一次无操作 run 会 +1，故走专用入口。）
+        self.core.snapshot_view()
+    }
 }
