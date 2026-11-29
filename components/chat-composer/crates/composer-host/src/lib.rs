@@ -11,9 +11,14 @@
 //! 平台适配层用串行任务队列包裹（与 WasmEngine 的 enqueue 同款语义），
 //! Runtime 侧的 inflight/超时/幂等逻辑不感知执行延迟。
 
+pub mod editor_adapter;
 pub mod mapper;
 pub mod persistence;
 
+pub use editor_adapter::{
+    is_stale_editor_event, EditorAdapter, EditorError, EditorEventContext, MockEditorAdapter,
+    StaleEditorEvent,
+};
 pub use mapper::{
     domain_effect_to_dto, domain_to_content_dto, domain_to_persisted_payload,
     domain_to_snapshot_dto, dto_outcome_to_domain_event, MapperError, PersistPayload, RuntimeInputs,
