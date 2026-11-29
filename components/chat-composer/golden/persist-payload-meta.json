@@ -1,0 +1,5 @@
+{
+  "payload_format": "application/vnd.harness.composer-scope+json;version=1",
+  "payload_format_matches_effect_constant": true,
+  "payload_format_matches_persistence": true
+}

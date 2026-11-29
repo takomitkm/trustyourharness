@@ -1,0 +1,11 @@
+{
+  "outcome": {
+    "result": {
+      "reason": "内容违反策略",
+      "status": "rejected"
+    },
+    "type": "delivered"
+  },
+  "protocol_version": 2,
+  "ref_id": 3
+}

@@ -1,0 +1,117 @@
+{
+  "protocol_version": 2,
+  "revision": 42,
+  "runtime": {
+    "admitting": true,
+    "busy_mode": "queue",
+    "closed": false,
+    "paused": false,
+    "pending_receipt_count": 1
+  },
+  "scope": {
+    "active_turn_id": "turn-2",
+    "draft": {
+      "content": {
+        "assets": [],
+        "document": {
+          "blocks": [
+            {
+              "children": [
+                {
+                  "marks": [],
+                  "node_id": "n0:t0",
+                  "text": "",
+                  "type": "text"
+                }
+              ],
+              "node_id": "n0",
+              "type": "paragraph"
+            }
+          ],
+          "version": 1
+        },
+        "references": []
+      },
+      "generation_id": "gen-2",
+      "revision": 0
+    },
+    "finished_turn_ids": [
+      "turn-1"
+    ],
+    "scope_id": "demo/main",
+    "submissions": [
+      {
+        "attempt_id": "a1",
+        "attempts": 0,
+        "content": {
+          "assets": [
+            {
+              "alt": null,
+              "availability": "missing",
+              "id": "asset-001",
+              "media_type": "",
+              "name": "",
+              "send_as_file": false,
+              "size_bytes": 0
+            }
+          ],
+          "document": {
+            "blocks": [
+              {
+                "children": [
+                  {
+                    "marks": [],
+                    "node_id": "n0:t0",
+                    "text": "带图消息",
+                    "type": "text"
+                  }
+                ],
+                "node_id": "n0",
+                "type": "paragraph"
+              }
+            ],
+            "version": 1
+          },
+          "references": []
+        },
+        "created_at_ms": 1000,
+        "delivery": "start",
+        "message_id": "m1",
+        "reason": null,
+        "receipt": null,
+        "status": "accepted"
+      },
+      {
+        "attempt_id": null,
+        "attempts": 0,
+        "content": {
+          "assets": [],
+          "document": {
+            "blocks": [
+              {
+                "children": [
+                  {
+                    "marks": [],
+                    "node_id": "n0:t0",
+                    "text": "排队消息",
+                    "type": "text"
+                  }
+                ],
+                "node_id": "n0",
+                "type": "paragraph"
+              }
+            ],
+            "version": 1
+          },
+          "references": []
+        },
+        "created_at_ms": 2000,
+        "delivery": "steer",
+        "message_id": "m2",
+        "reason": null,
+        "receipt": null,
+        "status": "queued"
+      }
+    ]
+  }
+}

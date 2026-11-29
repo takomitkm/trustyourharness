@@ -1,0 +1,6 @@
+{
+  "attempt_id": "a2",
+  "deadline_ms": 5000,
+  "message_id": "m2",
+  "type": "schedule_timeout"
+}

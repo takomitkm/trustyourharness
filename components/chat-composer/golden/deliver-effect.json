@@ -1,0 +1,38 @@
+{
+  "attempt_id": "a1",
+  "content": {
+    "assets": [
+      {
+        "alt": null,
+        "availability": "missing",
+        "id": "asset-001",
+        "media_type": "",
+        "name": "",
+        "send_as_file": false,
+        "size_bytes": 0
+      }
+    ],
+    "document": {
+      "blocks": [
+        {
+          "children": [
+            {
+              "marks": [],
+              "node_id": "n0:t0",
+              "text": "带图消息",
+              "type": "text"
+            }
+          ],
+          "node_id": "n0",
+          "type": "paragraph"
+        }
+      ],
+      "version": 1
+    },
+    "references": []
+  },
+  "delivery": "start",
+  "message_id": "m1",
+  "turn_id": "turn-1",
+  "type": "deliver"
+}

@@ -1,0 +1,132 @@
+{
+  "format": "composer-scope",
+  "format_version": 1,
+  "payload": {
+    "active_turn_id": "turn-2",
+    "created_at_ms": 1000,
+    "draft": {
+      "content": {
+        "assets": [],
+        "document": {
+          "blocks": [
+            {
+              "children": [
+                {
+                  "marks": [],
+                  "node_id": "n0:t0",
+                  "text": "",
+                  "type": "text"
+                }
+              ],
+              "node_id": "n0",
+              "type": "paragraph"
+            }
+          ],
+          "version": 1
+        },
+        "references": []
+      },
+      "draft_revision": 0,
+      "generation_id": "gen-2"
+    },
+    "extensions": {},
+    "finished_turn_ids": [
+      "turn-1"
+    ],
+    "pending_receipts": [
+      {
+        "attempt_id": "a2",
+        "message_id": "m2",
+        "result": {
+          "reason": "传输层无响应",
+          "status": "uncertain"
+        }
+      }
+    ],
+    "scope_id": "demo/main",
+    "store_revision": 0,
+    "submissions": [
+      {
+        "attempt_id": "a1",
+        "attempts": 0,
+        "content": {
+          "assets": [
+            {
+              "alt": null,
+              "availability": "missing",
+              "blob_hash": null,
+              "id": "asset-001",
+              "media_type": "",
+              "name": "",
+              "send_as_file": false,
+              "size_bytes": 0,
+              "version": 1
+            }
+          ],
+          "document": {
+            "blocks": [
+              {
+                "children": [
+                  {
+                    "marks": [],
+                    "node_id": "n0:t0",
+                    "text": "带图消息",
+                    "type": "text"
+                  }
+                ],
+                "node_id": "n0",
+                "type": "paragraph"
+              }
+            ],
+            "version": 1
+          },
+          "references": []
+        },
+        "created_at_ms": 1000,
+        "delivery": "start",
+        "generation_id": "gen-0",
+        "message_id": "m1",
+        "queued_for_turn_id": null,
+        "reason": null,
+        "receipt": null,
+        "scope_id": "demo/main",
+        "status": "accepted"
+      },
+      {
+        "attempt_id": null,
+        "attempts": 0,
+        "content": {
+          "assets": [],
+          "document": {
+            "blocks": [
+              {
+                "children": [
+                  {
+                    "marks": [],
+                    "node_id": "n0:t0",
+                    "text": "排队消息",
+                    "type": "text"
+                  }
+                ],
+                "node_id": "n0",
+                "type": "paragraph"
+              }
+            ],
+            "version": 1
+          },
+          "references": []
+        },
+        "created_at_ms": 2000,
+        "delivery": "steer",
+        "generation_id": "gen-1",
+        "message_id": "m2",
+        "queued_for_turn_id": "turn-2",
+        "reason": null,
+        "receipt": null,
+        "scope_id": "demo/main",
+        "status": "queued"
+      }
+    ],
+    "updated_at_ms": 2000
+  }
+}

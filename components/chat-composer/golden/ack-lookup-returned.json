@@ -1,0 +1,11 @@
+{
+  "outcome": {
+    "result": {
+      "reason": "查询通道不可用",
+      "status": "uncertain"
+    },
+    "type": "lookup_returned"
+  },
+  "protocol_version": 2,
+  "ref_id": 6
+}

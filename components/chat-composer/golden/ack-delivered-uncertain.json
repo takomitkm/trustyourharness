@@ -1,0 +1,11 @@
+{
+  "outcome": {
+    "result": {
+      "reason": "传输层无响应",
+      "status": "uncertain"
+    },
+    "type": "delivered"
+  },
+  "protocol_version": 2,
+  "ref_id": 4
+}

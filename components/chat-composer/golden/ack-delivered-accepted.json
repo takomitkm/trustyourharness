@@ -1,0 +1,15 @@
+{
+  "outcome": {
+    "result": {
+      "receipt": {
+        "message_id": "m1",
+        "scope_id": "demo/main",
+        "turn_id": "turn-1"
+      },
+      "status": "accepted"
+    },
+    "type": "delivered"
+  },
+  "protocol_version": 2,
+  "ref_id": 2
+}

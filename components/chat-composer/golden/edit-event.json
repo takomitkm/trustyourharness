@@ -1,0 +1,97 @@
+{
+  "payload": {
+    "base_draft": {
+      "generation_id": "gen-2",
+      "revision": 3
+    },
+    "content": {
+      "assets": [
+        {
+          "alt": "架构图",
+          "availability": "available",
+          "id": "asset-001",
+          "media_type": "image/png",
+          "name": "diagram.png",
+          "send_as_file": false,
+          "size_bytes": 2048
+        }
+      ],
+      "document": {
+        "blocks": [
+          {
+            "children": [
+              {
+                "marks": [
+                  "bold"
+                ],
+                "node_id": "n0:t0",
+                "text": "看这张图",
+                "type": "text"
+              },
+              {
+                "asset_id": "asset-001",
+                "node_id": "n0:a0",
+                "type": "attachment"
+              }
+            ],
+            "node_id": "n0",
+            "type": "paragraph"
+          },
+          {
+            "children": [
+              {
+                "marks": [],
+                "node_id": "n1:t0",
+                "text": "参照 ",
+                "type": "text"
+              },
+              {
+                "label": "main.rs:L20",
+                "node_id": "n1:m0",
+                "reference_id": "ref-001",
+                "type": "mention"
+              }
+            ],
+            "node_id": "n1",
+            "type": "paragraph"
+          },
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "marks": [
+                      "italic"
+                    ],
+                    "node_id": "n2:p0:t0",
+                    "text": "引用块",
+                    "type": "text"
+                  }
+                ],
+                "node_id": "n2:p0",
+                "type": "paragraph"
+              }
+            ],
+            "node_id": "n2",
+            "type": "quote"
+          }
+        ],
+        "version": 1
+      },
+      "references": [
+        {
+          "id": "ref-001",
+          "kind": "code-comment",
+          "label": "main.rs:L20",
+          "value": {
+            "line": 20,
+            "path": "src/main.rs"
+          }
+        }
+      ]
+    },
+    "type": "edit"
+  },
+  "protocol_version": 2,
+  "request_id": "req-edit-1"
+}
