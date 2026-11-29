@@ -65,7 +65,15 @@ await page.waitForFunction(async (scope) => {
     req.onsuccess = () => resolve(req.result ?? null);
     req.onerror = () => resolve(null);
   });
-  const st = (() => { try { const pp = JSON.parse(rec ?? "null"); return pp ? pp.submissions.length + ":" + (pp.submissions[0]?.status ?? "-") + ":" + pp.draft.snapshot.text : "null"; } catch { return "unparsed"; } })();
+  const st = (() => {
+    try {
+      const pp = JSON.parse(rec ?? "null");
+      if (!pp) return "null";
+      // Phase C6：payload = 信封（composer-scope v1），数据在 pp.payload 下。
+      if (pp.format !== "composer-scope") return "wrong-format:" + pp.format;
+      return pp.payload.submissions.length + ":" + (pp.payload.submissions[0]?.status ?? "-") + ":" + pp.payload.draft.content.document.blocks.length;
+    } catch { return "unparsed"; }
+  })();
   if (!window.__pollLog) window.__pollLog = [];
   window.__pollLog.push(st);
   return st.startsWith("1:accepted");
@@ -74,14 +82,24 @@ const record = await readIdb(scope);
 const pollLog = await page.evaluate(() => window.__pollLog ?? []);
 console.log("poll sequence:", JSON.stringify(pollLog.slice(0, 10)));
 const parsed = (() => { try { return JSON.parse(record); } catch { return null; } })();
+const payload = parsed?.payload;
+const draftBlocks = payload?.draft?.content?.document?.blocks ?? [];
+const draftText = draftBlocks
+  .map((b) => (b.children ?? []).map((c) => c.text ?? "").join(""))
+  .join("
+");
 console.log("1 parsed:", JSON.stringify({
   keys: parsed ? Object.keys(parsed) : null,
-  draftText: parsed?.draft?.snapshot?.text,
-  subs: parsed?.submissions?.length,
-  sub0: parsed?.submissions?.[0]?.status,
+  format: parsed?.format,
+  formatVersion: parsed?.format_version,
+  draftText,
+  subs: payload?.submissions?.length,
+  sub0: payload?.submissions?.[0]?.status,
 }));
 check("1a IDB 有记录", typeof record === "string" && record.includes("persisted hello"), typeof record === "string" ? record.slice(0, 120) : JSON.stringify(record));
-check("1b 记录含 accepted 提交", parsed?.submissions?.[0]?.status === "accepted", JSON.stringify(parsed?.submissions?.[0]?.status ?? "unparsed"));
+check("1b 记录含 accepted 提交", payload?.submissions?.[0]?.status === "accepted", JSON.stringify(payload?.submissions?.[0]?.status ?? "unparsed"));
+check("1c payload 是 composer-scope v1 信封", parsed?.format === "composer-scope" && parsed?.format_version === 1, JSON.stringify({ format: parsed?.format, format_version: parsed?.format_version }));
+check("1d 草稿内容投影含提交文本", typeof draftText === "string" && draftText.includes("persisted hello"), JSON.stringify(draftText));
 
 
 // 2. reload 恢复（FM09）：outbox Accepted 恢复
@@ -115,6 +133,62 @@ const after = await page.evaluate(() => document.querySelector(".candidate.highl
 check("4 悬停定位高亮（第 3 项）", before !== after && after !== null, JSON.stringify({ before, after }));
 
 check("5a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
+
+// 6. 旧格式迁移（C6）：先种 legacy ScopeState JSON（scope serde 直存形状），
+// 重载 → decode_scope_auto 走迁移路径 → 业务状态恢复 + 身份保持。
+const legacyScope = `idb-legacy-${Date.now()}`;
+const legacyJson = JSON.stringify({
+  schema: 1,
+  scope: legacyScope,
+  revision: 5,
+  draft: {
+    generation: "gen-1",
+    revision: 2,
+    snapshot: { text: "旧格式草稿", attachment_ids: [], reference_ids: [] },
+  },
+  submissions: [
+    {
+      id: "legacy-m1", scope: legacyScope, source_generation: "gen-0",
+      snapshot: { text: "旧格式消息", attachment_ids: [], reference_ids: [] },
+      status: "queued", delivery: "start", queued_for_turn: null,
+      attempt: null, attempts: 0, created_at_ms: 42, reason: null,
+    },
+  ],
+  active_turn: null,
+  finished_turns: [],
+  pending_receipts: [],
+});
+await page.goto(`${server.url}?editor=taino&scope=${legacyScope}`);
+await page.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await page.waitForTimeout(400);
+await page.evaluate(([key, json]) => {
+  const req = indexedDB.open("composer-rust-state", 1);
+  req.onsuccess = () => {
+    const db = req.result;
+    const tx = db.transaction("scope", "readwrite");
+    tx.objectStore("scope").put(json, key);
+    tx.oncomplete = () => { window.__legacySeed = "done"; };
+  };
+}, [legacyScope, legacyJson]);
+await page.waitForFunction(() => window.__legacySeed === "done", undefined, { timeout: 10000 });
+// 同一 scope 重载：读取走迁移路径。
+await page.reload();
+await page.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await page.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await page.waitForTimeout(600);
+view = await composerView();
+check("6a legacy 迁移：消息身份保持", view.state.submissions[0]?.id === "legacy-m1"
+  && view.state.submissions[0]?.snapshot?.text === "旧格式消息", JSON.stringify(view.state.submissions));
+check("6b legacy 迁移：草稿恢复", view.state.draft.snapshot.text === "旧格式草稿", JSON.stringify(view.state.draft.snapshot.text));
+check("6c legacy 迁移：revision/代次保持", view.state.revision === 5 && view.state.draft.generation === "gen-1", JSON.stringify({ revision: view.state.revision, generation: view.state.draft.generation }));
+// 迁移后再提交：新格式写入（下一轮读取走直读路径）。
+await page.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await page.keyboard.type("迁移后提交");
+await page.keyboard.press("Enter");
+await page.waitForFunction(() => window.__composerView()?.state?.submissions?.[0]?.status === "accepted", undefined, { timeout: 15000 });
+const postMigration = await readIdb(legacyScope);
+const postParsed = (() => { try { return JSON.parse(postMigration ?? "null"); } catch { return null; } })();
+check("6d 迁移后写回为新格式信封", postParsed?.format === "composer-scope" && postParsed?.payload?.submissions?.length === 2, JSON.stringify({ format: postParsed?.format, subs: postParsed?.payload?.submissions?.length }));
 
 const failed = results.filter((item) => !item.pass);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
