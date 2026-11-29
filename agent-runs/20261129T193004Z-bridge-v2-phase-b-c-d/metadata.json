@@ -1,0 +1,31 @@
+{
+  "id": "20261129T193004Z",
+  "title": "Bridge V2 Phase B–D：Codec/Legacy 迁移/V2 Mapper/Golden/编辑器适配器/AssetStore/完整链路/wasm 桥 V2",
+  "created_at_utc": "2026-11-29T19:30:04Z",
+  "agent": "ZCode",
+  "model": "zai-api/GLM-5.3-Flash",
+  "tools": [
+    "Bash",
+    "Read",
+    "Write",
+    "Edit",
+    "WebSearch"
+  ],
+  "related_commits": [
+    "cbca842",
+    "d590a8b",
+    "9acfa98",
+    "c5bc209",
+    "642086d",
+    "3ed8d4f",
+    "9efcbe7",
+    "e18acb3",
+    "ddbae4a",
+    "f801a5a",
+    "8301a35",
+    "14edabf",
+    "288a6fd"
+  ],
+  "task_status": "partial",
+  "notes": "Phase B/C 全交付 + D 核心（wasm 桥 V2 内核+门面）。CI 46301178547 重跑中（历史缺口 f801a5a 修复后首验）。Phase E + OUT-final 续作轮次。暂停点状态存档 OUT-bridge-v2-progress.md（4e1b7cc）。"
+}

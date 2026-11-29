@@ -116,8 +116,10 @@ version = "0.1.0"
 dependencies = [
  "composer-bridge-protocol",
  "composer-core",
+ "composer-host",
  "composer-runtime",
  "js-sys",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]
