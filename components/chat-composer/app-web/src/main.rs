@@ -23,6 +23,7 @@ use composer_core::ids::{
     AttemptId, Delivery, DeliveryResult, GenerationId, MessageId, Receipt, ScopeId, Status, TurnId,
 };
 use composer_core::state::{ScopeState, Snapshot};
+use composer_host::editor_adapter::EditorAdapter;
 use composer_host::{ComposerHost, EffectExecutor};
 use composer_keynav::{decide_enter, EnterDecisionInput};
 use attachment_tools::AttachmentToolsPlugin;
@@ -262,10 +263,22 @@ struct LoopbackExecutor {
 
 impl EffectExecutor for LoopbackExecutor {
     fn persist(&mut self, state: &ScopeState) -> bool {
+        // C6：持久化走独立 Persistence Codec——IDB payload = 信封
+        //（format="composer-scope" + format_version=1，payload=PersistedScopeV1），
+        // 不再是 ScopeState 的 serde 直存（审计 #5/#6 的泄漏点收敛）。
+        // 编码失败 ≠ 落盘成功：如实回 false（FM14 暂停面；合法台账编码不应失败）。
         #[cfg(target_arch = "wasm32")]
         {
-            let json = serde_json::to_string(state).expect("ledger serializes");
-            idb::request_put(&self.scope.clone(), &json);
+            match composer_host::persistence::encode_scope(state) {
+                Ok(bytes) => {
+                    let json = String::from_utf8(bytes).expect("payload utf-8");
+                    idb::request_put(&self.scope.clone(), &json);
+                }
+                Err(error) => {
+                    web_sys::console::error_1(&format!("persist encode: {error}").into());
+                    return false;
+                }
+            }
         }
         let _ = (state, &self.scope);
         true
@@ -570,9 +583,31 @@ fn app() -> Element {
         // 无则全新台账。
         #[cfg(target_arch = "wasm32")]
         let persisted = idb::get(&session_scope).await.and_then(|json| {
-            serde_json::from_str::<ScopeState>(&json)
-                .map_err(|e| web_sys::console::error_1(&format!("idb restore parse: {e}").into()))
-                .ok()
+            // C6 恢复链路：IDB → codec → Domain。新格式（信封）直读；
+            // 旧格式（ScopeState serde 直存）显式迁移（报告 console 记录）；
+            // 版本/格式闸门失败 → 终局错误（None = 全新台账，旧字节保留不动）。
+            match composer_host::persistence::decode_scope_auto(json.as_bytes()) {
+                Ok(composer_host::persistence::ScopeDecodeSource::NewFormat(state)) => Some(state),
+                Ok(composer_host::persistence::ScopeDecodeSource::LegacyMigrated {
+                    state,
+                    report,
+                }) => {
+                    web_sys::console::log_1(
+                        &format!(
+                            "idb: legacy 迁移完成 subs={} attachments_missing={} references_unresolved={}",
+                            report.submission_count,
+                            report.attachments_missing,
+                            report.references_unresolved
+                        )
+                        .into(),
+                    );
+                    Some(state)
+                }
+                Err(error) => {
+                    web_sys::console::error_1(&format!("idb restore: {error}").into());
+                    None
+                }
+            }
         });
         #[cfg(not(target_arch = "wasm32"))]
         let persisted: Option<ScopeState> = None;
@@ -613,6 +648,17 @@ fn app() -> Element {
                 taino_editor_loop.set(next);
             }
         }
+        // C5（§7.1/§7.2）：taino 适配器——Edit 拉取模型与 Submit 同步捕获的唯一入口。
+        // 闭包各自持有 Signal 克隆（Signal Copy，Fn 双闭包成立）。
+        let adapter_editor_get = taino_editor_loop.clone();
+        // wasm32 下 Signal::set 需要 &mut（native 编译会报 unused_mut——目标为 wasm32）。
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+        let mut adapter_editor_set = taino_editor_loop.clone();
+        let mut taino_adapter = composer_editor_adapter::TainoEditorAdapter::new(
+            "taino-app",
+            move || adapter_editor_get.peek().clone(),
+            move |next| adapter_editor_set.set(next),
+        );
         let mut session = composer_completion::CompletionSession::new();
         // E5a：Loader 装载原生插件——候选菜单/命令面从插件贡献读取（不再宿主硬编码）。
         let mut plugin_loader = composer_plugin_api::Loader::new();
@@ -721,9 +767,53 @@ fn app() -> Element {
                     } else {
                         event
                     };
-                    // E3b：文本 Edit 携带的 ids 视为空（编辑器只拥有文本）——统一在此
-                    // 保留台账现 ids（附件面独立于文本，TS 线同款语义；E2E 4b 实录）。
+                    // C5（§7.2）：Submit 同步捕获——提交内容以**当下编辑器文档**为准，
+                    // 不依赖此前 document-changed 是否已被处理（同一次排空内先 Edit 后
+                    // Submit；空内容直接交给 core 的空草稿拒绝纪律）。
+                    if was_submit && taino_mode {
+                        let content = match taino_adapter.get_document() {
+                            Ok(content) => content,
+                            Err(error) => {
+                                #[cfg(target_arch = "wasm32")]
+                                web_sys::console::error_1(
+                                    &format!("adapter submit capture: {error}").into(),
+                                );
+                                composer_core::content::ComposerContent::from_plain_text(
+                                    host.state().draft.snapshot.text.clone(),
+                                )
+                            }
+                        };
+                        if content.has_content() {
+                            let mut snapshot = content.to_snapshot();
+                            snapshot.attachment_ids =
+                                host.state().draft.snapshot.attachment_ids.clone();
+                            host.dispatch(Event::Edit { snapshot });
+                            ledger.set(host.state().clone());
+                            admitting.set(host.is_admitting());
+                        }
+                    }
+                    // C5（§7.1）：document-changed 只是**通知**——taino 线经适配器拉取
+                    // 完整文档（rail 附件身份在此合并：编辑器只拥有文档，附件面独立
+                    // ——E2E 4b 语义不变）。island 线维持事件携带形状（V2 桥切换在 D）。
                     let event = match event {
+                        Event::Edit { .. } if taino_mode => {
+                            let content = match taino_adapter.get_document() {
+                                Ok(content) => content,
+                                Err(error) => {
+                                    #[cfg(target_arch = "wasm32")]
+                                    web_sys::console::error_1(
+                                        &format!("adapter edit capture: {error}").into(),
+                                    );
+                                    composer_core::content::ComposerContent::from_plain_text(
+                                        host.state().draft.snapshot.text.clone(),
+                                    )
+                                }
+                            };
+                            let mut snapshot = content.to_snapshot();
+                            snapshot.attachment_ids =
+                                host.state().draft.snapshot.attachment_ids.clone();
+                            Event::Edit { snapshot }
+                        }
                         Event::Edit { snapshot } => Event::Edit {
                             snapshot: composer_core::state::Snapshot {
                                 attachment_ids: host.state().draft.snapshot.attachment_ids.clone(),

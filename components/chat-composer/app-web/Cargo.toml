@@ -24,6 +24,7 @@ composer-completion = { path = "../crates/composer-completion" }
 composer-intake = { path = "../crates/composer-intake" }
 composer-reorder = { path = "../crates/composer-reorder" }
 composer-host = { path = "../crates/composer-host" }
+composer-editor-adapter = { path = "../crates/composer-editor-adapter" }
 composer-runtime = { path = "../crates/composer-runtime" }
 composer-plugin-api = { path = "../crates/composer-plugin-api" }
 slash-commands = { path = "../plugins/slash-commands" }
