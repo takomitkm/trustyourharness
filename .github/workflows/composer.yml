@@ -44,6 +44,15 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.130
 
+      - name: Node 24（TS 测试：island adapter/asset-store + app-react golden）
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Build wasm-demo-guest（composer-wasm carrier 测试的载体产物——CI 从未构建导致的历史缺口）
+        working-directory: components/chat-composer/plugins/wasm-demo-guest
+        run: cargo build --release --target wasm32-unknown-unknown
+
       - name: Workspace Rust tests
         working-directory: components/chat-composer
         run: cargo test --workspace --no-fail-fast
@@ -62,6 +71,16 @@ jobs:
           npm install --no-audit --no-fund
           npm run build
           cp .runtime/island.js ../app-web/vendor/island.js
+
+      - name: Island TS 测试（keynav + C3 composer adapter + C4 asset store）
+        working-directory: components/chat-composer/lexical-island
+        run: node --experimental-strip-types --test --test-reporter=spec tests/*.test.ts
+
+      - name: app-react TS 测试（V1 参考面回归 + Phase B golden/adapter 校验）
+        working-directory: components/chat-composer/app-react
+        run: |
+          npm install --no-audit --no-fund
+          npm test
 
       - name: Playwright chromium
         working-directory: components/chat-composer/app-web
