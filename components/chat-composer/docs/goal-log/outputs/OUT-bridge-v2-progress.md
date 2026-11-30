@@ -1,6 +1,7 @@
-# OUT-bridge-v2-progress：Bridge V2 任务暂停点状态存档（2026-11-29）
+# OUT-bridge-v2-progress：Bridge V2 任务——已完成（2026-11-30 收口）
 
-> 用途：跨会话续作锚点。恢复时按「剩余工作」清单继续，勿重复已完成部分。
+> 状态：**已完成**（CI 46402668192 全绿）。最终交付见
+> [OUT-bridge-v2-final.md](OUT-bridge-v2-final.md)。本文件留档收尾过程。
 
 ## 分支与提交链（phase-b，均已推送 origin/phase-b）
 
@@ -42,7 +43,7 @@
 - **Phase D（部分）**：五词全仓搜索已跑（OUT-C 未落表，命中分布见会话）；
   composer-bridge-wasm V2 内核+门面落地（8301a35）。
 
-## 剩余工作（续作清单）
+## 原剩余工作（已全部完成，留档）
 
 1. **CI 重跑**（Phase C/D 验收收口）：gh workflow run composer.yml --ref phase-b
    （已 enable）；预期过点：guest 预构建→workspace 测试→app-web wasm 构建→
