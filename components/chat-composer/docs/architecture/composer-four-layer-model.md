@@ -106,9 +106,18 @@ Phase C 接入顺序：**taino adapter 优先**（主力编辑器），Lexical a
 - ack 修复 6 新测试（BM03b–BM03g）：错形不消费引用→正确 ACK 成功/错形最小用例/成功后
   重复 ACK 不重放/未知 ref 无副作用/错配回执→Uncertain 非 Accepted/正确回执→Accepted
 
-## 明确未做（Phase B/C 起，规格 §11）
+## Phase B–D 交付（2026-11-30，规格 §11 全部落地——验收 CI run 46402668192 全绿）
 
-- Domain↔Persisted codec 与 LegacyScopeStateV1 迁移（原数据可恢复证明）
-- V2 Mapper 六函数 + Golden JSON Fixtures + BM05 协议测试更新
-- 编辑器接入（taino 优先）与 AssetStore；V1 退役
-- 运行链零改动：现有 92 判据与 D009 纯文本主线不受本阶段影响
+- **Domain↔Persisted codec**（B1，out/OUT-bridge-v2-phase-b.md）：信封自描述+
+  身份复核+PendingReceipt 全量；LegacyScopeStateV1 迁移（B2，15 测+浏览器内
+  迁移用例 idb-e2e 6a–6d）
+- **V2 Mapper 六函数**（B3）+ **Golden JSON 17 fixtures + TS 镜像**（B4，
+  Rust↔TS 双侧校验）
+- **编辑器接入**（C1–C7）：EditorAdapter 契约/taino adapter（独立 crate）/
+  Lexical adapter（节点类 marks 自序列化+双向转换+controller setDocument 双形状
+  接入）/AssetStore（Memory 5 测+IndexedDB 薄壳）/taino 完整链路/恢复链路
+- **wasm 桥 V2**（D）：BridgeV2Core/WasmBridgeV2 统一 V2 协议；V1 保留至
+  app-react 迁移（BM05 冻结契约，规格 §9 允许）
+- 验收：Rust workspace 238/0 · 四套 E2E taino 18/menu 14/attach 12/island 25
+  · island+app-react TS 全过（out/OUT-bridge-v2-final.md 测试证据表）
+- 运行链：D009 主线保持（92+ 判据不删降）；新链路经适配层接入
