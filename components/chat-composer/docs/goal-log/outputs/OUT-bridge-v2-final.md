@@ -141,7 +141,8 @@ Editor Revision（is_stale_editor_event+base_draft 闸门）✓ · 旧 Draft 异
   OUT-bridge-v2-phase-b/c/d.md（本轮三份阶段报告）
 - **剩余阻塞与后续工作**（如实）：
   1. taino 附件字节 IDB 化（Rust 侧资产仓）——页面级内存面边界。
-  2. island 线切 V2 桥（adapter/AssetStore 就绪；依赖 app-react 迁移经验）。
+  2. island 线文档交换已接 ComposerContent（controller setDocument 双形状识别）；
+     事件桥仍 V1 文本（app-react 迁移经验后切 V2）。
   3. app-react 消费者迁移到 V2（wasm 桥 V2 方法已备）——V1 退役前置。
   4. Heading/Quote 完整结构保留（L4 降级投影现状）——编辑器面扩展项。
   5. scope 级时间戳权威来源（Clock 注入）——迁移期派生政策。
