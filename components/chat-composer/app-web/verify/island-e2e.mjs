@@ -89,6 +89,28 @@ await page.evaluate(() => {
 await page.waitForFunction(() => window.__islandController.getPlainText() === "你好 Bridge", { timeout: 5000 });
 check("3b 组合循环后文本完整（setDocument 恢复 + 光标折叠）", true);
 
+// ═══ 3c. ComposerContent 形状恢复（Phase C3 接入：L1 契约形状经适配器进编辑器）═══
+// setDocument 双形状识别：document 键 = ComposerContent（Rust serde 形状）→
+// C3 适配器转 Lexical 树 → 编辑器；恢复后文本/结构一致。
+const composerContent = await page.evaluate(() => {
+  const text = window.__islandController.getPlainText();
+  return JSON.stringify({
+    document: {
+      version: 1,
+      blocks: [{
+        type: "paragraph",
+        id: "n0",
+        children: [{ type: "text", id: "n0:t0", text, marks: [] }],
+      }],
+    },
+    assets: [],
+    references: [],
+  });
+});
+await page.evaluate((json) => { window.__islandController.setDocument(json); }, composerContent);
+await page.waitForFunction(() => window.__islandController.getPlainText() === "你好 Bridge", { timeout: 5000 });
+check("3c ComposerContent 形状恢复（L1 契约经 C3 适配器进编辑器）", true);
+
 // ═══ 4. Enter 提交 → Outbox Accepted + FM01 ═══
 // 3a 的 compositionend 开了 10ms 宽限窗（KD03）：窗内 Enter 归 IME。等窗外再按。
 await page.waitForTimeout(60);

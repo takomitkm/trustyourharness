@@ -28,6 +28,10 @@ import {
 import { createEmptyHistoryState, registerHistory } from "@lexical/history";
 import { registerPlainText } from "@lexical/plain-text";
 import { decideEnter, ImeTracker } from "./keynav.ts";
+import { ComposerTextNode } from "./nodes/composer-text-node.ts";
+import { ComposerAttachmentNode } from "./nodes/composer-attachment-node.ts";
+import { ComposerMentionNode } from "./nodes/composer-mention-node.ts";
+import { composerContentToLexicalJson, type ComposerContentJson } from "./adapter/composer-to-lexical.ts";
 
 export type EditorCommand =
   | { type: "focus" }
@@ -83,6 +87,9 @@ export function createController(options: CreateControllerOptions): LexicalContr
   const editor = createEditor({
     namespace: instanceId,
     theme: { paragraph: "lexical-island-paragraph" },
+    // C3 富文本节点（ComposerContent 的 L4 形状——setDocument 的 ComposerContent
+    // 路径需要它们注册；plain-text 默认节点不受影响）。
+    nodes: [ComposerTextNode, ComposerAttachmentNode, ComposerMentionNode],
     onError(error) {
       onEvent({ type: "error", message: String(error) });
     },
@@ -192,9 +199,27 @@ export function createController(options: CreateControllerOptions): LexicalContr
       return JSON.stringify(editor.getEditorState().toJSON());
     },
     setDocument(stateJson: string) {
+      // 双形状识别（Phase C3 接入）：
+      // - `root` 键 = Lexical 序列化树（既有调用面/island E2E 往返——原路径）；
+      // - `document` 键 = ComposerContent（L1 serde 形状——经 C3 适配器转 Lexical
+      //   树后进编辑器；四层「同一资产在 L4/L1 形状不同」的 island 线落地）。
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(stateJson);
+      } catch {
+        parsed = undefined; // 坏 JSON 由 parseEditorState 报错（既有语义）
+      }
+      const isLexicalRaw =
+        parsed !== null && typeof parsed === "object" &&
+        "root" in (parsed as Record<string, unknown>);
+      const stateJsonForLexical = isLexicalRaw
+        ? stateJson
+        : JSON.stringify(
+            composerContentToLexicalJson(parsed as ComposerContentJson),
+          );
       // 恢复路径（FM09 同族）：parseEditorState + historic 标记（不污染撤销栈）。
-      const parsed = editor.parseEditorState(stateJson);
-      editor.setEditorState(parsed);
+      const editorState = editor.parseEditorState(stateJsonForLexical);
+      editor.setEditorState(editorState);
       editor.update(() => {
         $getRoot().markDirty();
       }, { tag: "historic" });
