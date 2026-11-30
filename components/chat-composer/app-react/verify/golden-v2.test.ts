@@ -17,6 +17,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   PERSIST_PAYLOAD_FORMAT_V2,
+  assertProtocolVersion,
   parseBridgeRequest,
   parseEffectDto,
   parseEffectOutcome,
@@ -35,7 +36,11 @@ function sortDeep(value: unknown): unknown {
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      out[key] = sortDeep((value as Record<string, unknown>)[key]);
+      const child = (value as Record<string, unknown>)[key];
+      // Rust Option<T> 的 serde 形状是 null——与缺席等价（TS 校验器归一为
+      // undefined，JSON.stringify 丢键）——比对前两侧一起归一掉 null 键。
+      if (child === null) continue;
+      out[key] = sortDeep(child);
     }
     return out;
   }
@@ -103,7 +108,8 @@ test("snapshot golden：只读视图 + 无 pending 队列 + 深比对一致", ()
   assert.ok(!("pending_receipts" in snapshot.runtime), "禁止暴露队列");
   assert.equal(snapshot.scope.submissions.length, 2);
   assert.equal(snapshot.scope.submissions[0].status, "accepted");
-  assert.equal(snapshot.scope.submissions[0].receipt?.turn_id, "turn-1");
+  // Domain Submission 不携带最终回执（golden 如实为 null）——UI 视图如实 None。
+  assert.equal(snapshot.scope.submissions[0].receipt, undefined);
   assertCanonicalRoundtrip("snapshot.json", snapshot, raw);
 });
 
