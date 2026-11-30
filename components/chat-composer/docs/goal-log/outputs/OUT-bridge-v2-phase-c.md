@@ -105,9 +105,11 @@
 1. **taino 附件字节仍是内存面**（页面级）：Attach 流的 FileMeta.bytes 留在
    assets signal（内存），C4 的 IndexedDbAssetStore 服务 island 线；taino 线
    的资产字节 IDB 化（Rust 侧 IDB 资产仓）记为 Phase D 收尾项。
-2. **island 线未切 V2 桥**：island→Rust 事件仍走 text 形状（`bh-island-event`
-   携带 getPlainText）；V2 协议桥切换 = Phase D「所有 Host 使用统一 V2 协议」
-   的主体工作。C3 的 Lexical adapter 与 C4 的 AssetStore 已备好，接线点明确。
+2. **island 线文档交换已接 ComposerContent**（Phase D 收尾补全）：controller
+   `setDocument` 双形状识别（`root`=Lexical raw 保 E2E / `document`=ComposerContent
+   经 C3 适配器）；自定义节点注册进编辑器。事件桥仍 V1 文本（`bh-island-event`
+   携带 getPlainText）——V2 协议桥切换待 app-react 迁移经验。island-e2e 新增
+   3c 判据（ComposerContent 形状恢复）。
 3. **rail-only 资产在编辑器往返中由宿主合成**：taino 文档半区不含 rail（适配器
    契约如此）；capture_full_content = 编辑器文档 + rail 镜像（app 合成）——
    Lexical 线附件在文档内，rail-only 资产由宿主 AssetStore 清单承接。
