@@ -9,13 +9,20 @@
 use crate::v2::common::{BusyEnterDtoV2, DraftVersionDto, SubmissionStatusDtoV2};
 use crate::v2::content::{
     AssetAvailabilityDto, AssetDto, ComposerContentDto, ComposerDocumentDto, InlineNodeDto,
-    ReferenceDto,
+    ReferenceDto, TextMarkDto,
 };
 use crate::v2::outcome::{DeliveryDto, DeliveryResultDto, ReceiptDto};
 use crate::v2::snapshot::{
     DraftViewDto, RuntimeViewDto, ScopeSnapshotDto, SnapshotDtoV2, SubmissionViewDto,
 };
-use composer_core::ids::{Delivery, DeliveryResult, MessageId, Receipt, ScopeId, Status, TurnId};
+use composer_core::content::{
+    AssetAvailability, AssetDescriptor, BlockNode, ComposerContent, ComposerDocument, InlineNode,
+    ReferenceDescriptor, TextMark,
+};
+use composer_core::ids::{
+    AssetId, Delivery, DeliveryResult, DocumentNodeId, MessageId, Receipt, ReferenceId, ScopeId,
+    Status, TurnId,
+};
 use composer_core::state::{Draft, ScopeState, Snapshot, Submission};
 use serde_json::Value as JsonValue;
 
@@ -25,6 +32,8 @@ pub enum MappingError {
     EmptyIdentity(&'static str),
     /// V2 DTO 里出现了不该有的内部类型（架构违规，编译期就该拦住）。
     InternalTypeLeak(&'static str),
+    /// 内容结构校验失败（悬空引用 / 重复 ID / 扩展越界）。
+    InvalidContent(String),
 }
 
 impl std::fmt::Display for MappingError {
@@ -34,18 +43,21 @@ impl std::fmt::Display for MappingError {
             MappingError::InternalTypeLeak(what) => {
                 write!(f, "内部类型泄漏到公开契约：{what}")
             }
+            MappingError::InvalidContent(reason) => write!(f, "内容结构不合法：{reason}"),
         }
     }
 }
 
 impl std::error::Error for MappingError {}
 
-/// Domain 内容（现行纯文本 Snapshot）→ V2 内容 DTO。
+/// Domain 内容 → V2 内容 DTO。
 ///
-/// 结构化内容（文档/附件/引用）由 composer-core 的 `ComposerContent` 承担；
-/// 本 mapper 处理的是**现行运行链形状**（Snapshot）到 DTO 的投影——Phase C 接入
-/// 结构化文档后，这里换成 ComposerContent ↔ DTO 的直接映射。
+/// Phase C：`Snapshot.content` 存在时做结构化内容的完整映射（块/行内/标记/资产/引用）；
+/// 否则退回纯文本投影（旧调用方/旧记录的 V1 形状）。
 pub fn domain_content_to_dto(snapshot: &Snapshot) -> Result<ComposerContentDto, MappingError> {
+    if let Some(content) = &snapshot.content {
+        return content_to_dto(content);
+    }
     Ok(ComposerContentDto {
         document: ComposerDocumentDto {
             version: 1,
@@ -85,23 +97,286 @@ pub fn domain_content_to_dto(snapshot: &Snapshot) -> Result<ComposerContentDto, 
     })
 }
 
-/// V2 内容 DTO → Domain 快照（逆映射；未知扩展保留在 references 的 value 里）。
+fn content_to_dto(content: &ComposerContent) -> Result<ComposerContentDto, MappingError> {
+    content
+        .validate()
+        .map_err(|error| MappingError::InvalidContent(error.reason().to_string()))?;
+    Ok(ComposerContentDto {
+        document: ComposerDocumentDto {
+            version: content.document.version,
+            blocks: content.document.blocks.iter().map(block_to_dto).collect(),
+        },
+        assets: content
+            .assets
+            .iter()
+            .map(|asset| AssetDto {
+                id: asset.id.as_str().to_string(),
+                name: asset.name.clone(),
+                media_type: asset.media_type.clone(),
+                size_bytes: asset.size_bytes,
+                alt: asset.alt.clone(),
+                send_as_file: asset.send_as_file,
+                availability: match asset.availability {
+                    AssetAvailability::Available => AssetAvailabilityDto::Available,
+                    AssetAvailability::Missing => AssetAvailabilityDto::Missing,
+                },
+            })
+            .collect(),
+        references: content
+            .references
+            .iter()
+            .map(|reference| ReferenceDto {
+                id: reference.id.as_str().to_string(),
+                kind: reference.kind.clone(),
+                label: reference.label.clone(),
+                value: reference.value.clone(),
+            })
+            .collect(),
+    })
+}
+
+fn block_to_dto(block: &BlockNode) -> crate::v2::content::BlockNodeDto {
+    match block {
+        BlockNode::Paragraph { id, children } => crate::v2::content::BlockNodeDto::Paragraph {
+            node_id: id.as_str().to_string(),
+            children: children.iter().map(inline_to_dto).collect(),
+        },
+        BlockNode::Heading { id, level, children } => crate::v2::content::BlockNodeDto::Heading {
+            node_id: id.as_str().to_string(),
+            level: *level,
+            children: children.iter().map(inline_to_dto).collect(),
+        },
+        BlockNode::Quote { id, children } => crate::v2::content::BlockNodeDto::Quote {
+            node_id: id.as_str().to_string(),
+            children: children.iter().map(block_to_dto).collect(),
+        },
+        BlockNode::Custom {
+            id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => crate::v2::content::BlockNodeDto::Custom {
+            node_id: id.as_str().to_string(),
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
+    }
+}
+
+fn inline_to_dto(inline: &InlineNode) -> InlineNodeDto {
+    match inline {
+        InlineNode::Text { id, text, marks } => InlineNodeDto::Text {
+            node_id: id.as_str().to_string(),
+            text: text.clone(),
+            marks: marks.iter().map(|mark| mark_to_dto(*mark)).collect(),
+        },
+        InlineNode::HardBreak { id } => InlineNodeDto::HardBreak {
+            node_id: id.as_str().to_string(),
+        },
+        InlineNode::Mention {
+            id,
+            reference_id,
+            label,
+        } => InlineNodeDto::Mention {
+            node_id: id.as_str().to_string(),
+            reference_id: reference_id.as_str().to_string(),
+            label: label.clone(),
+        },
+        InlineNode::Attachment { id, asset_id } => InlineNodeDto::Attachment {
+            node_id: id.as_str().to_string(),
+            asset_id: asset_id.as_str().to_string(),
+        },
+        InlineNode::Custom {
+            id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => InlineNodeDto::Custom {
+            node_id: id.as_str().to_string(),
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
+    }
+}
+
+fn mark_to_dto(mark: TextMark) -> TextMarkDto {
+    match mark {
+        TextMark::Bold => TextMarkDto::Bold,
+        TextMark::Italic => TextMarkDto::Italic,
+        TextMark::Underline => TextMarkDto::Underline,
+        TextMark::Strikethrough => TextMarkDto::Strikethrough,
+        TextMark::Code => TextMarkDto::Code,
+    }
+}
+
+fn mark_from_dto(mark: TextMarkDto) -> TextMark {
+    match mark {
+        TextMarkDto::Bold => TextMark::Bold,
+        TextMarkDto::Italic => TextMark::Italic,
+        TextMarkDto::Underline => TextMark::Underline,
+        TextMarkDto::Strikethrough => TextMark::Strikethrough,
+        TextMarkDto::Code => TextMark::Code,
+    }
+}
+
+/// V2 内容 DTO → Domain 快照：结构化内容完整映射（含标记/顺序/身份）。
 pub fn dto_to_domain_content(content: &ComposerContentDto) -> Result<Snapshot, MappingError> {
-    let mut text = String::new();
+    let mut blocks = Vec::with_capacity(content.document.blocks.len());
     for block in &content.document.blocks {
-        if let crate::v2::content::BlockNodeDto::Paragraph { children, .. } = block {
-            for inline in children {
-                if let InlineNodeDto::Text { text: part, .. } = inline {
-                    text.push_str(part);
-                }
+        blocks.push(block_from_dto(block)?);
+    }
+    let mut assets = Vec::with_capacity(content.assets.len());
+    for asset in &content.assets {
+        if asset.id.trim().is_empty() {
+            return Err(MappingError::EmptyIdentity("asset_id"));
+        }
+        assets.push(AssetDescriptor {
+            id: AssetId::new(asset.id.clone()),
+            name: asset.name.clone(),
+            media_type: asset.media_type.clone(),
+            size_bytes: asset.size_bytes,
+            alt: asset.alt.clone(),
+            send_as_file: asset.send_as_file,
+            availability: match asset.availability {
+                AssetAvailabilityDto::Available => AssetAvailability::Available,
+                AssetAvailabilityDto::Missing => AssetAvailability::Missing,
+            },
+        });
+    }
+    let mut references = Vec::with_capacity(content.references.len());
+    for reference in &content.references {
+        if reference.id.trim().is_empty() {
+            return Err(MappingError::EmptyIdentity("reference_id"));
+        }
+        references.push(ReferenceDescriptor {
+            id: ReferenceId::new(reference.id.clone()),
+            kind: reference.kind.clone(),
+            label: reference.label.clone(),
+            value: reference.value.clone(),
+        });
+    }
+    let domain = ComposerContent {
+        document: ComposerDocument {
+            version: content.document.version,
+            blocks,
+        },
+        assets,
+        references,
+    };
+    domain
+        .validate()
+        .map_err(|error| MappingError::InvalidContent(error.reason().to_string()))?;
+    Ok(Snapshot::from_content(domain))
+}
+
+fn block_from_dto(block: &crate::v2::content::BlockNodeDto) -> Result<BlockNode, MappingError> {
+    Ok(match block {
+        crate::v2::content::BlockNodeDto::Paragraph { node_id, children } => BlockNode::Paragraph {
+            id: node_id_from_dto(node_id)?,
+            children: children
+                .iter()
+                .map(inline_from_dto)
+                .collect::<Result<Vec<_>, _>>()?,
+        },
+        crate::v2::content::BlockNodeDto::Heading {
+            node_id,
+            level,
+            children,
+        } => BlockNode::Heading {
+            id: node_id_from_dto(node_id)?,
+            level: *level,
+            children: children
+                .iter()
+                .map(inline_from_dto)
+                .collect::<Result<Vec<_>, _>>()?,
+        },
+        crate::v2::content::BlockNodeDto::Quote { node_id, children } => BlockNode::Quote {
+            id: node_id_from_dto(node_id)?,
+            children: children
+                .iter()
+                .map(block_from_dto)
+                .collect::<Result<Vec<_>, _>>()?,
+        },
+        crate::v2::content::BlockNodeDto::Custom {
+            node_id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => BlockNode::Custom {
+            id: node_id_from_dto(node_id)?,
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
+    })
+}
+
+fn inline_from_dto(inline: &InlineNodeDto) -> Result<InlineNode, MappingError> {
+    Ok(match inline {
+        InlineNodeDto::Text {
+            node_id,
+            text,
+            marks,
+        } => InlineNode::Text {
+            id: node_id_from_dto(node_id)?,
+            text: text.clone(),
+            marks: marks.iter().map(|mark| mark_from_dto(*mark)).collect(),
+        },
+        InlineNodeDto::HardBreak { node_id } => InlineNode::HardBreak {
+            id: node_id_from_dto(node_id)?,
+        },
+        InlineNodeDto::Mention {
+            node_id,
+            reference_id,
+            label,
+        } => {
+            if reference_id.trim().is_empty() {
+                return Err(MappingError::EmptyIdentity("reference_id"));
+            }
+            InlineNode::Mention {
+                id: node_id_from_dto(node_id)?,
+                reference_id: ReferenceId::new(reference_id.clone()),
+                label: label.clone(),
             }
         }
-    }
-    Ok(Snapshot {
-        text,
-        attachment_ids: content.assets.iter().map(|a| a.id.clone()).collect(),
-        reference_ids: content.references.iter().map(|r| r.id.clone()).collect(),
+        InlineNodeDto::Attachment { node_id, asset_id } => {
+            if asset_id.trim().is_empty() {
+                return Err(MappingError::EmptyIdentity("asset_id"));
+            }
+            InlineNode::Attachment {
+                id: node_id_from_dto(node_id)?,
+                asset_id: AssetId::new(asset_id.clone()),
+            }
+        }
+        InlineNodeDto::Custom {
+            node_id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => InlineNode::Custom {
+            id: node_id_from_dto(node_id)?,
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
     })
+}
+
+fn node_id_from_dto(value: &str) -> Result<DocumentNodeId, MappingError> {
+    if value.trim().is_empty() {
+        return Err(MappingError::EmptyIdentity("document_node_id"));
+    }
+    Ok(DocumentNodeId::new(value.to_string()))
 }
 
 /// Domain Draft → V2 DraftViewDto。
@@ -384,5 +659,34 @@ mod tests {
         assert_eq!(back.text, "你好");
         assert_eq!(back.attachment_ids, vec!["a1".to_string()]);
         assert_eq!(back.reference_ids, vec!["r1".to_string()]);
+    }
+
+    #[test]
+    fn rich_content_roundtrip_keeps_marks_order_and_availability() {
+        // Phase C：结构化内容（两段 + 标记 + 可用附件）domain ↔ DTO 往返不失真。
+        let mut content = ComposerContent::from_plain_text("第一段");
+        content.document.blocks.push(BlockNode::Paragraph {
+            id: DocumentNodeId::new("n1"),
+            children: vec![InlineNode::Text {
+                id: DocumentNodeId::new("n1:t0"),
+                text: "加粗与斜体".into(),
+                marks: vec![TextMark::Bold, TextMark::Italic],
+            }],
+        });
+        content.assets.push(AssetDescriptor {
+            id: AssetId::new("a1"),
+            name: "note.txt".into(),
+            media_type: "text/plain".into(),
+            size_bytes: 12,
+            alt: None,
+            send_as_file: false,
+            availability: AssetAvailability::Available,
+        });
+        let snapshot = Snapshot::from_content(content.clone());
+        assert_eq!(snapshot.text, "第一段\n加粗与斜体", "text 是 content 的派生投影");
+        let dto = domain_content_to_dto(&snapshot).unwrap();
+        let back = dto_to_domain_content(&dto).unwrap();
+        assert_eq!(back.content.as_ref().unwrap(), &content, "结构/顺序/标记/可用性不变");
+        assert_eq!(back.attachment_ids, vec!["a1".to_string()]);
     }
 }

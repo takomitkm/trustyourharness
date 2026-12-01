@@ -9,13 +9,18 @@
 //! 3. 迁移纪律：**旧数据不伪造**——旧格式没有的附件元数据/引用详情不编造，
 //!    缺附件标 Missing、未解析引用保留身份。
 
+use composer_core::content::{
+    AssetAvailability, AssetDescriptor, BlockNode, ComposerContent, ComposerDocument, InlineNode,
+    ReferenceDescriptor, TextMark,
+};
 use composer_core::ids::{
-    AttemptId, Delivery, DeliveryResult, GenerationId, MessageId, Receipt, ScopeId, Status, TurnId,
+    AssetId, AttemptId, Delivery, DeliveryResult, DocumentNodeId, GenerationId, MessageId, Receipt,
+    ReferenceId, ScopeId, Status, TurnId,
 };
 use composer_core::state::{ScopeState, Snapshot};
 use composer_session_format::content::{
     PersistedAssetAvailabilityV1, PersistedAssetV1, PersistedBlockV1, PersistedComposerContentV1,
-    PersistedDocumentV1, PersistedInlineV1, PersistedReferenceV1,
+    PersistedDocumentV1, PersistedInlineV1, PersistedReferenceV1, PersistedTextMarkV1,
 };
 use composer_session_format::envelope::{PersistedEnvelopeV1, PERSISTED_FORMAT};
 use composer_session_format::scope::{
@@ -33,6 +38,8 @@ pub enum MappingError {
     UnknownMark(String),
     /// 旧数据缺字段（迁移时不能伪造 → 明确缺失）。
     MissingLegacyField(&'static str),
+    /// 内容结构校验失败（悬空引用 / 重复 ID / 扩展越界）。
+    InvalidContent(String),
 }
 
 impl std::fmt::Display for MappingError {
@@ -44,6 +51,7 @@ impl std::fmt::Display for MappingError {
             MappingError::UnknownAvailability(value) => write!(f, "未知资产可用性 '{value}'"),
             MappingError::UnknownMark(value) => write!(f, "未知文本标记 '{value}'"),
             MappingError::MissingLegacyField(what) => write!(f, "旧数据缺少字段：{what}"),
+            MappingError::InvalidContent(reason) => write!(f, "内容结构不合法：{reason}"),
         }
     }
 }
@@ -94,13 +102,20 @@ pub fn domain_to_persisted(state: &ScopeState) -> Result<PersistedScopeV1, Mappi
     })
 }
 
-/// Snapshot（现行纯文本内容）→ PersistedComposerContentV1。
+/// Snapshot → PersistedComposerContentV1。
 ///
-/// 现行 `Snapshot { text, attachment_ids, reference_ids }` 是旧形状：附件/引用只有 ID，
-/// 没有元数据。迁移纪律：**不伪造元数据**——附件记为 Missing，引用保留身份与未解析状态。
+/// Phase C：`snapshot.content` 存在时做结构化内容的完整映射（块/行内/标记/资产/引用）；
+/// 否则退回旧形状（纯文本 + 只有 ID 的附件/引用）：迁移纪律**不伪造元数据**——
+/// 附件记为 Missing，引用保留身份与未解析状态。
 pub fn domain_content_to_persisted(
     snapshot: &Snapshot,
 ) -> Result<PersistedComposerContentV1, MappingError> {
+    if let Some(content) = &snapshot.content {
+        content
+            .validate()
+            .map_err(|error| MappingError::InvalidContent(error.reason().to_string()))?;
+        return Ok(persisted_content_from_domain(content));
+    }
     let assets = snapshot
         .attachment_ids
         .iter()
@@ -144,6 +159,135 @@ pub fn domain_content_to_persisted(
         assets,
         references,
     })
+}
+
+fn persisted_content_from_domain(content: &ComposerContent) -> PersistedComposerContentV1 {
+    PersistedComposerContentV1 {
+        document: PersistedDocumentV1 {
+            version: content.document.version,
+            blocks: content.document.blocks.iter().map(block_to_persisted).collect(),
+        },
+        assets: content
+            .assets
+            .iter()
+            .map(|asset| PersistedAssetV1 {
+                id: asset.id.as_str().to_string(),
+                // 本应用的字节存在 AssetStore（按 asset id），不写 blob hash。
+                blob_hash: None,
+                name: asset.name.clone(),
+                media_type: asset.media_type.clone(),
+                size_bytes: asset.size_bytes,
+                alt: asset.alt.clone(),
+                send_as_file: asset.send_as_file,
+                availability: match asset.availability {
+                    AssetAvailability::Available => PersistedAssetAvailabilityV1::Available,
+                    AssetAvailability::Missing => PersistedAssetAvailabilityV1::Missing,
+                },
+                version: 1,
+            })
+            .collect(),
+        references: content
+            .references
+            .iter()
+            .map(|reference| PersistedReferenceV1 {
+                id: reference.id.as_str().to_string(),
+                kind: reference.kind.clone(),
+                label: reference.label.clone(),
+                value: reference.value.clone(),
+                version: 1,
+            })
+            .collect(),
+    }
+}
+
+fn block_to_persisted(block: &BlockNode) -> PersistedBlockV1 {
+    match block {
+        BlockNode::Paragraph { id, children } => PersistedBlockV1::Paragraph {
+            node_id: id.as_str().to_string(),
+            children: children.iter().map(inline_to_persisted).collect(),
+        },
+        BlockNode::Heading { id, level, children } => PersistedBlockV1::Heading {
+            node_id: id.as_str().to_string(),
+            level: *level,
+            children: children.iter().map(inline_to_persisted).collect(),
+        },
+        BlockNode::Quote { id, children } => PersistedBlockV1::Quote {
+            node_id: id.as_str().to_string(),
+            children: children.iter().map(block_to_persisted).collect(),
+        },
+        BlockNode::Custom {
+            id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => PersistedBlockV1::Custom {
+            node_id: id.as_str().to_string(),
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
+    }
+}
+
+fn inline_to_persisted(inline: &InlineNode) -> PersistedInlineV1 {
+    match inline {
+        InlineNode::Text { id, text, marks } => PersistedInlineV1::Text {
+            node_id: id.as_str().to_string(),
+            text: text.clone(),
+            marks: marks.iter().map(|mark| mark_to_persisted(*mark)).collect(),
+        },
+        InlineNode::HardBreak { id } => PersistedInlineV1::HardBreak {
+            node_id: id.as_str().to_string(),
+        },
+        InlineNode::Mention {
+            id,
+            reference_id,
+            label,
+        } => PersistedInlineV1::Mention {
+            node_id: id.as_str().to_string(),
+            reference_id: reference_id.as_str().to_string(),
+            label: label.clone(),
+        },
+        InlineNode::Attachment { id, asset_id } => PersistedInlineV1::Attachment {
+            node_id: id.as_str().to_string(),
+            asset_id: asset_id.as_str().to_string(),
+        },
+        InlineNode::Custom {
+            id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => PersistedInlineV1::Custom {
+            node_id: id.as_str().to_string(),
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
+    }
+}
+
+fn mark_to_persisted(mark: TextMark) -> PersistedTextMarkV1 {
+    match mark {
+        TextMark::Bold => PersistedTextMarkV1::Bold,
+        TextMark::Italic => PersistedTextMarkV1::Italic,
+        TextMark::Underline => PersistedTextMarkV1::Underline,
+        TextMark::Strikethrough => PersistedTextMarkV1::Strikethrough,
+        TextMark::Code => PersistedTextMarkV1::Code,
+    }
+}
+
+fn mark_from_persisted(mark: PersistedTextMarkV1) -> TextMark {
+    match mark {
+        PersistedTextMarkV1::Bold => TextMark::Bold,
+        PersistedTextMarkV1::Italic => TextMark::Italic,
+        PersistedTextMarkV1::Underline => TextMark::Underline,
+        PersistedTextMarkV1::Strikethrough => TextMark::Strikethrough,
+        PersistedTextMarkV1::Code => TextMark::Code,
+    }
 }
 
 fn domain_submission_to_persisted(
@@ -291,23 +435,124 @@ pub fn persisted_to_domain(persisted: &PersistedScopeV1) -> Result<ScopeState, M
 ///
 /// 结构化文档的**纯文本投影**——现行运行链只认 text + id 数组（Phase C 之前的形状）。
 fn persisted_content_to_domain(content: &PersistedComposerContentV1) -> Snapshot {
-    let mut text = String::new();
-    for block in &content.document.blocks {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        if let PersistedBlockV1::Paragraph { children, .. } = block {
-            for inline in children {
-                if let PersistedInlineV1::Text { text: part, .. } = inline {
-                    text.push_str(part);
-                }
-            }
-        }
+    let blocks: Vec<BlockNode> = content
+        .document
+        .blocks
+        .iter()
+        .map(block_from_persisted)
+        .collect();
+    let assets = content
+        .assets
+        .iter()
+        .map(|asset| AssetDescriptor {
+            id: AssetId::new(asset.id.clone()),
+            name: asset.name.clone(),
+            media_type: asset.media_type.clone(),
+            size_bytes: asset.size_bytes,
+            alt: asset.alt.clone(),
+            send_as_file: asset.send_as_file,
+            availability: match asset.availability {
+                PersistedAssetAvailabilityV1::Available => AssetAvailability::Available,
+                PersistedAssetAvailabilityV1::Missing => AssetAvailability::Missing,
+            },
+        })
+        .collect();
+    let references = content
+        .references
+        .iter()
+        .map(|reference| ReferenceDescriptor {
+            id: ReferenceId::new(reference.id.clone()),
+            kind: reference.kind.clone(),
+            label: reference.label.clone(),
+            value: reference.value.clone(),
+        })
+        .collect();
+    // Phase C：content 是结构化事实，text 由它派生（§2.7）。
+    Snapshot::from_content(ComposerContent {
+        document: ComposerDocument {
+            version: content.document.version,
+            blocks,
+        },
+        assets,
+        references,
+    })
+}
+
+fn block_from_persisted(block: &PersistedBlockV1) -> BlockNode {
+    match block {
+        PersistedBlockV1::Paragraph { node_id, children } => BlockNode::Paragraph {
+            id: DocumentNodeId::new(node_id.clone()),
+            children: children.iter().map(inline_from_persisted).collect(),
+        },
+        PersistedBlockV1::Heading {
+            node_id,
+            level,
+            children,
+        } => BlockNode::Heading {
+            id: DocumentNodeId::new(node_id.clone()),
+            level: *level,
+            children: children.iter().map(inline_from_persisted).collect(),
+        },
+        PersistedBlockV1::Quote { node_id, children } => BlockNode::Quote {
+            id: DocumentNodeId::new(node_id.clone()),
+            children: children.iter().map(block_from_persisted).collect(),
+        },
+        PersistedBlockV1::Custom {
+            node_id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => BlockNode::Custom {
+            id: DocumentNodeId::new(node_id.clone()),
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
     }
-    Snapshot {
-        text,
-        attachment_ids: content.assets.iter().map(|a| a.id.clone()).collect(),
-        reference_ids: content.references.iter().map(|r| r.id.clone()).collect(),
+}
+
+fn inline_from_persisted(inline: &PersistedInlineV1) -> InlineNode {
+    match inline {
+        PersistedInlineV1::Text {
+            node_id,
+            text,
+            marks,
+        } => InlineNode::Text {
+            id: DocumentNodeId::new(node_id.clone()),
+            text: text.clone(),
+            marks: marks.iter().map(|mark| mark_from_persisted(*mark)).collect(),
+        },
+        PersistedInlineV1::HardBreak { node_id } => InlineNode::HardBreak {
+            id: DocumentNodeId::new(node_id.clone()),
+        },
+        PersistedInlineV1::Mention {
+            node_id,
+            reference_id,
+            label,
+        } => InlineNode::Mention {
+            id: DocumentNodeId::new(node_id.clone()),
+            reference_id: ReferenceId::new(reference_id.clone()),
+            label: label.clone(),
+        },
+        PersistedInlineV1::Attachment { node_id, asset_id } => InlineNode::Attachment {
+            id: DocumentNodeId::new(node_id.clone()),
+            asset_id: AssetId::new(asset_id.clone()),
+        },
+        PersistedInlineV1::Custom {
+            node_id,
+            namespace,
+            node_type,
+            version,
+            data,
+        } => InlineNode::Custom {
+            id: DocumentNodeId::new(node_id.clone()),
+            namespace: namespace.clone(),
+            node_type: node_type.clone(),
+            version: *version,
+            data: data.clone(),
+        },
     }
 }
 
@@ -487,6 +732,7 @@ mod tests {
             text: "草稿".into(),
             attachment_ids: vec!["a1".into()],
             reference_ids: vec!["r1".into()],
+            content: None,
         });
         state
             .handoff(
@@ -694,5 +940,52 @@ mod tests {
         assert!(error.contains("读取旧记录失败"), "{error}");
         assert!(!new_path.exists(), "源不存在时不得产出新记录");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rich_content_roundtrip_keeps_structure_and_marks() {
+        // Phase C：结构化内容 domain ↔ persisted 往返（顺序/身份/标记/资产可用性）。
+        let mut content = ComposerContent::from_plain_text("第一段");
+        content.document.blocks.push(BlockNode::Paragraph {
+            id: DocumentNodeId::new("n1"),
+            children: vec![InlineNode::Text {
+                id: DocumentNodeId::new("n1:t0"),
+                text: "加粗与斜体".into(),
+                marks: vec![TextMark::Bold, TextMark::Italic],
+            }],
+        });
+        content.assets.push(AssetDescriptor {
+            id: AssetId::new("a1"),
+            name: "note.txt".into(),
+            media_type: "text/plain".into(),
+            size_bytes: 12,
+            alt: None,
+            send_as_file: false,
+            availability: AssetAvailability::Available,
+        });
+        let snapshot = Snapshot::from_content(content.clone());
+        let persisted = domain_content_to_persisted(&snapshot).unwrap();
+        assert_eq!(persisted.document.blocks.len(), 2);
+        assert_eq!(
+            persisted.document.blocks[1],
+            PersistedBlockV1::Paragraph {
+                node_id: "n1".into(),
+                children: vec![PersistedInlineV1::Text {
+                    node_id: "n1:t0".into(),
+                    text: "加粗与斜体".into(),
+                    marks: vec![PersistedTextMarkV1::Bold, PersistedTextMarkV1::Italic],
+                }],
+            },
+            "标记与顺序落盘形状正确"
+        );
+        assert_eq!(
+            persisted.assets[0].availability,
+            PersistedAssetAvailabilityV1::Available,
+            "可用性如实落盘（不伪装 Missing）"
+        );
+        let back = persisted_content_to_domain(&persisted);
+        assert_eq!(back.content.as_ref().unwrap(), &content);
+        assert_eq!(back.text, "第一段\n加粗与斜体");
+        assert_eq!(back.attachment_ids, vec!["a1".to_string()]);
     }
 }

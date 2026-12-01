@@ -16,11 +16,16 @@ use std::collections::BTreeSet;
 
 /// Editor payload captured for one submission. Bytes live outside this struct
 /// (in the JS binding) because attachments are host-owned blobs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Phase C：`content` 是结构化正文的**唯一事实**（文档/标记/资产/引用清单）；
+/// `text` 是它的派生投影（§2.7），旧调用方与旧记录没有该字段 → `None`（纯文本路径）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub text: String,
     pub attachment_ids: Vec<String>,
     pub reference_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<crate::content::ComposerContent>,
 }
 
 impl Snapshot {
@@ -29,6 +34,21 @@ impl Snapshot {
             text: text.into(),
             attachment_ids: Vec::new(),
             reference_ids: Vec::new(),
+            content: None,
+        }
+    }
+
+    /// 结构化内容入口：`text` / id 数组由 content 派生（文档是唯一正文事实）。
+    pub fn from_content(content: crate::content::ComposerContent) -> Self {
+        Snapshot {
+            text: content.plain_text(),
+            attachment_ids: content.assets.iter().map(|a| a.id.as_str().to_string()).collect(),
+            reference_ids: content
+                .references
+                .iter()
+                .map(|r| r.id.as_str().to_string())
+                .collect(),
+            content: Some(content),
         }
     }
 
@@ -39,6 +59,9 @@ impl Snapshot {
 
     /// Whether this snapshot has anything worth submitting.
     pub fn has_content(&self) -> bool {
+        if let Some(content) = &self.content {
+            return content.has_content();
+        }
         !self.text.trim().is_empty()
             || !self.attachment_ids.is_empty()
             || !self.reference_ids.is_empty()
@@ -46,7 +69,7 @@ impl Snapshot {
 }
 
 /// One editable draft with its own generation and revision.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
     pub generation: GenerationId,
     pub revision: u64,
@@ -54,7 +77,7 @@ pub struct Draft {
 }
 
 /// One message in the outbox.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Submission {
     pub id: MessageId,
     pub scope: ScopeId,
@@ -70,7 +93,7 @@ pub struct Submission {
 }
 
 /// Everything persisted for one scope: this is the unit of atomic persistence.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScopeState {
     pub schema: u32,
     pub scope: ScopeId,
@@ -430,10 +453,29 @@ mod tests {
             text: String::new(),
             attachment_ids: vec!["f".into()],
             reference_ids: vec![],
+            content: None,
         });
         assert!(state
             .handoff(msg("m1"), gen("g1"), Delivery::Start, 1)
             .is_ok());
+    }
+
+    #[test]
+    fn snapshot_without_content_field_still_deserializes() {
+        // 旧记录（Phase C 之前）没有 content 字段 → 纯文本路径，不报错。
+        let json = r#"{"text":"hello","attachment_ids":[],"reference_ids":[]}"#;
+        let snapshot: Snapshot = serde_json::from_str(json).unwrap();
+        assert!(snapshot.content.is_none());
+        assert_eq!(snapshot.text, "hello");
+    }
+
+    #[test]
+    fn snapshot_from_content_derives_plain_text() {
+        let content = crate::content::ComposerContent::from_plain_text("你好");
+        let snapshot = Snapshot::from_content(content.clone());
+        assert_eq!(snapshot.text, "你好", "text 是 content 的派生投影");
+        assert_eq!(snapshot.content, Some(content));
+        assert!(snapshot.has_content());
     }
 
     #[test]

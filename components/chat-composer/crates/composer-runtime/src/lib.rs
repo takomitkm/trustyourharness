@@ -89,7 +89,7 @@ pub enum Event {
 }
 
 /// 引擎要求平台执行的动作（Durable 侧出口）。顺序即契约：`Persist` 先于同批 `Deliver`。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     /// 把整个 scope 原子落盘（CAS：revision 相符才写）。完成后必须回 `Persisted`。
     Persist(Box<ScopeState>),
