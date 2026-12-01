@@ -3,7 +3,7 @@
 // CDP 开销——两模式同 overhead，差值即应用成本差。
 import { chromium } from 'playwright-core';
 import { startStaticServer, INDEX_HTML } from './static-server.mjs';
-import { writeFile, mkdir, cp } from 'node:fs/promises';
+import { writeFile, mkdir, cp, rm } from 'node:fs/promises';
 
 // CI（ubuntu runner）无 msedge：CE_BROWSER_CHANNEL=chromium → bundled chromium。
 const launchChannel = () => {
@@ -12,6 +12,7 @@ const launchChannel = () => {
 };
 
 const distRoot = new URL('./dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);

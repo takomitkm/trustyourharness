@@ -1,7 +1,7 @@
 // Phase 3 集成 E2E：Dioxus + Lexical Island 全覆盖。
 // 前置（校机）：bash build-e2e.sh（wasm 构建 + bindgen + vendor 组装）。
 // 失效模式绑定：见 lexical-island/tests/keynav.test.ts 头部清单（12 条）。
-import { readFile, writeFile, mkdir, cp } from "node:fs/promises";
+import { readFile, writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
@@ -12,6 +12,7 @@ const launchChannel = () => {
 };
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 // 递归复制整个 vendor 目录（含 snippets/ 等 Dioxus web 必需资产）到 dist/。
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });

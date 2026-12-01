@@ -1,9 +1,10 @@
 // Phase 3 探针 v6：Enter 追踪——组合中的 Enter 到底进没进裁决器。
-import { writeFile, mkdir, cp } from "node:fs/promises";
+import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);

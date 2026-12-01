@@ -3,7 +3,7 @@
 // 与 island-e2e.mjs 的差异：编辑器换 taino（无 island.js 事件桥——Enter 走 Rust
 // 内部协程，断言直读台账）；双实例检查移除（单编辑器应用，taino 隔离 = 每组件
 // 独立 EditorState）。语义判据与 island 24/24 一一对应（D013 对拍清单）。
-import { writeFile, mkdir, cp } from "node:fs/promises";
+import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
@@ -14,6 +14,7 @@ const launchChannel = () => {
 };
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);

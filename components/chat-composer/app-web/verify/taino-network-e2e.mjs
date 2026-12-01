@@ -3,11 +3,12 @@
 //   丢 ack → uncertain（FM04 语义）；LookupResult accepted 恢复（FM25 路径）；
 //   迟到 AttemptTimeout 不降级；uncertain 阻塞后续提交入队（FM05 面之一）；
 //   rejected → 原样重试（保留身份）→ accepted；菜单点击选择（Pick）。
-import { writeFile, mkdir, cp } from "node:fs/promises";
+import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);

@@ -2,7 +2,7 @@
 // 判据与 TS CandidateMenu 契约一一对应（D018）：
 //   @ 触发 / 过滤缩窄 / ArrowUp-Down 导航 / Enter 接受不提交（KD has_menu）/
 //   替换写回 + 补尾空格 / Esc 关菜单 / slash 触发 / 提交关菜单 / 关菜单后 Enter 恢复提交。
-import { writeFile, mkdir, cp } from "node:fs/promises";
+import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
@@ -13,6 +13,7 @@ const launchChannel = () => {
 };
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);

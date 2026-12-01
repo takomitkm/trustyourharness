@@ -2,11 +2,12 @@
 // 用途：在**旧 build**（pre-Task-02 的 app-web，IDB 记录 = 裸 ScopeState JSON 字符串）上
 // 真实走一遍「提交 → 排队 → 未提交草稿」，把库里的记录原样落盘为 legacy-record.json。
 // 这不是回归测试：composer.yml 不跑它；由 .github/workflows/legacy-fixture-dump.yml 手动触发。
-import { writeFile, mkdir, cp } from "node:fs/promises";
+import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);

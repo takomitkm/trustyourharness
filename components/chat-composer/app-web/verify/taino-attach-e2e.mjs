@@ -4,7 +4,7 @@
 //   intake 拒绝（超限）→ 拒绝提示、rail 不变；移除 → 卡片消失 + ids 更新；
 //   前移/后移 → 顺序重排（纯数学面）；附件+文本提交 → outbox 快照带 attachment_ids；
 //   附件-only（无文本）→ 可提交（has_content 的附件面）。
-import { writeFile, mkdir, cp } from "node:fs/promises";
+import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { startStaticServer, INDEX_HTML } from "./static-server.mjs";
 
@@ -15,6 +15,7 @@ const launchChannel = () => {
 };
 
 const distRoot = new URL("./dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+await rm(distRoot, { recursive: true, force: true }); // 每轮清旧 dist：防遗留产物冒充绿灯（任务 04 钻取抓回）
 await mkdir(distRoot, { recursive: true });
 await cp(new URL("../vendor/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), distRoot, { recursive: true });
 await writeFile(distRoot + "index.html", INDEX_HTML);
