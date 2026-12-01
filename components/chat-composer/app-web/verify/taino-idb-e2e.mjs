@@ -164,6 +164,68 @@ check("6c 写失败未落盘到 IDB", failRecord === null, JSON.stringify(failRe
 check("6d 写失败页零未捕获错误", failErrors.length === 0, JSON.stringify(failErrors));
 await failPage.close();
 
+// ═══ 8. 旧格式记录（裸 ScopeState 字符串）兼容：能恢复，首次写入升级为 { revision, state } ═══
+const legacyScope = `idb-legacy-${Date.now()}`;
+await page.evaluate(async ({ scope, state }) => {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction("scope", "readwrite");
+    tx.objectStore("scope").put(state, scope);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}, { scope: legacyScope, state: stateJson });
+const legacyPage = await context.newPage();
+const legacyErrors = [];
+legacyPage.on("pageerror", (e) => legacyErrors.push(String(e).slice(0, 200)));
+await legacyPage.goto(`${server.url}?editor=taino&scope=${legacyScope}`);
+await legacyPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await legacyPage.waitForTimeout(400);
+const legacyView = await legacyPage.evaluate(() => window.__composerView());
+check("8a 旧格式裸字符串记录可恢复", legacyView?.state?.submissions?.[0]?.status === "accepted"
+  && legacyView?.state?.submissions?.[0]?.snapshot?.text === "persisted hello",
+  JSON.stringify(legacyView?.state?.submissions?.[0]?.status ?? "missing"));
+// 挂载即触发一次写：旧记录（无 revision，按 0 计）被升级为对象记录。
+await legacyPage.waitForFunction(async (scope) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return false;
+  const rec = await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => resolve(null);
+  });
+  return typeof rec === "object" && rec !== null && rec.revision >= 1 && typeof rec.state === "string";
+}, legacyScope, { timeout: 15000, polling: 100 }).catch(() => {});
+const legacyRecord = await legacyPage.evaluate(async (scope) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return null;
+  return await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => resolve(null);
+  });
+}, legacyScope);
+check("8b 旧格式首次写入升级为带 revision 的对象记录", typeof legacyRecord === "object" && legacyRecord !== null
+  && typeof legacyRecord.revision === "number" && legacyRecord.revision >= 1
+  && typeof legacyRecord.state === "string" && legacyRecord.state.includes("persisted hello"),
+  JSON.stringify(typeof legacyRecord === "object" && legacyRecord ? { revision: legacyRecord.revision, hasState: typeof legacyRecord.state === "string" } : legacyRecord));
+check("8c 旧格式页零未捕获错误", legacyErrors.length === 0, JSON.stringify(legacyErrors));
+await legacyPage.close();
+
 // ═══ 7. 两标签页同 scope 并发写：后写者冲突、不覆盖、不派发 ═══
 // 编辑器挂载本身会触发一次落盘（document-changed），所以编排必须确定：
 // 先开 B（写 rev1）→ 再开 A（读 rev1、写 rev2）→ A 提交（rev3，accepted）
