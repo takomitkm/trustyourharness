@@ -184,6 +184,20 @@ check("8f 立即提交携带当刻内容（queued 快照）", immediate?.status 
 await richPage.getByTestId("end-turn").click();
 await richPage.waitForFunction(() => window.__composerView()?.state?.submissions?.[1]?.status === "accepted", undefined, { timeout: 10000 });
 check("8g 排队后派发内容不变", (await richPage.evaluate(() => window.__composerView()))?.state?.submissions?.[1]?.snapshot?.text === "即时提交");
+// 8h：reload 后 outbox 的结构化内容恢复（顺序/身份/格式不变）。
+await richPage.reload();
+await richPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await richPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await richPage.waitForTimeout(400);
+const restoredOutbox = (await richPage.evaluate(() => window.__composerView()))?.state?.submissions ?? [];
+const restoredFirst = restoredOutbox[0]?.snapshot;
+const restoredSecondBlock = (restoredFirst?.content?.document?.blocks ?? [])[1] ?? { children: [] };
+check("8h reload 后 outbox 保留结构化内容", restoredOutbox.length === 2
+  && restoredFirst?.text?.startsWith("第一段")
+  && restoredFirst?.text?.includes("第二段格式")
+  && restoredSecondBlock.children.some((child) => (child.marks ?? []).includes("bold") && (child.marks ?? []).includes("italic"))
+  && restoredOutbox[1]?.snapshot?.text === "即时提交",
+  JSON.stringify(restoredOutbox.map((item) => ({ text: item.snapshot?.text, blocks: item.snapshot?.content?.document?.blocks?.length }))));
 await richPage.close();
 
 // ═══ 9. 无未捕获错误 ═══
