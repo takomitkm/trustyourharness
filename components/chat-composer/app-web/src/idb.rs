@@ -28,7 +28,7 @@ pub struct StoredScope {
 
 thread_local! {
     /// 待写快照（最新覆盖旧值）+ 写循环运行旗标。
-    static PENDING: std::cell::RefCell<Option<(String, String, u64, Option<oneshot::Sender<bool>>)>> =
+    static PENDING: std::cell::RefCell<Option<(String, String, Option<oneshot::Sender<bool>>)>> =
         const { std::cell::RefCell::new(None) };
     static WRITER_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -82,22 +82,34 @@ pub async fn get(key: &str) -> Option<String> {
     get_record(key).await.map(|r| r.state)
 }
 
-/// 请求持久化：记下最新快照 + expected revision，常驻写循环串行 CAS 落库。
+/// 请求持久化：记下最新快照，常驻写循环串行 CAS 落库。
 /// 返回 oneshot：写事务 complete → true；abort / 请求错误 / CAS 不匹配 → false。
+///
+/// expected revision 由**写循环自己维护**（循环串行 ⇒ 天然串行递增）：调用方不传
+/// expected revision——否则同一批里连续两次 persist 会用同一个 expected，第二次必冲突。
+/// 跨标签页冲突检测：循环记住"本地已写到的 revision"，与库中当前 revision 不一致
+/// ⇒ 说明别的标签页写过 ⇒ 本次冲突失败（不覆盖对方）。
+///
+/// 防抖覆盖：被新快照覆盖的旧 job，其 sender **必须回灌**（否则调用方永远收不到
+/// 结果 → 误判写失败 → Runtime 暂停）。旧 job 的快照本身可以丢弃（最新快照覆盖旧值，
+/// E3c 语义），但它的"完成信号"必须送达。
 pub fn request_cas(
     key: &str,
     json: &str,
-    expected_revision: u64,
 ) -> oneshot::Receiver<bool> {
     let (done_tx, done_rx) = oneshot::channel::<bool>();
+    let mut previous: Option<oneshot::Sender<bool>> = None;
     PENDING.with(|cell| {
-        *cell.borrow_mut() = Some((
-            key.to_string(),
-            json.to_string(),
-            expected_revision,
-            Some(done_tx),
-        ));
+        let mut slot = cell.borrow_mut();
+        if let Some((_, _, done)) = slot.take() {
+            previous = done;
+        }
+        *slot = Some((key.to_string(), json.to_string(), Some(done_tx)));
     });
+    // 被覆盖的旧 job：回灌"已被更新快照取代"（不是失败——快照已由新 job 覆盖写）。
+    if let Some(done) = previous {
+        let _ = done.send(true);
+    }
     let already = WRITER_RUNNING.with(|cell| {
         if cell.get() {
             true
@@ -108,13 +120,22 @@ pub fn request_cas(
     });
     if !already {
         wasm_bindgen_futures::spawn_local(async move {
+            // 写循环自己的 revision 账本（跨 job 串行递增）。
+            let mut local_revision: Option<u64> = None;
             loop {
                 let job = PENDING.with(|cell| cell.borrow_mut().take());
-                let Some((key, json, expected, done)) = job else {
+                let Some((key, json, done)) = job else {
                     WRITER_RUNNING.with(|cell| cell.set(false));
                     return;
                 };
+                let expected = match local_revision {
+                    Some(value) => value,
+                    None => get_record(&key).await.map(|r| r.revision).unwrap_or(0),
+                };
                 let ok = cas(&key, &json, expected).await;
+                if ok {
+                    local_revision = Some(expected + 1);
+                }
                 if let Some(done) = done {
                     let _ = done.send(ok);
                 }
@@ -124,9 +145,9 @@ pub fn request_cas(
     done_rx
 }
 
-/// 兼容旧调用方：fire-and-forget（revision=0 期望，不关心结果）。
+/// 兼容旧调用方：fire-and-forget。
 pub fn request_put(key: &str, json: &str) {
-    let _ = request_cas(key, json, 0);
+    let _ = request_cas(key, json);
 }
 
 /// 在一个 readwrite 事务内 compare + put；只在事务 complete 后返回 true。
