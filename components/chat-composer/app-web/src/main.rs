@@ -605,6 +605,9 @@ fn app() -> Element {
     let mut assets_loop = assets.clone();
     let mut rejections_loop = intake_rejections.clone();
     let events_slot: Rc<std::cell::RefCell<Option<Coroutine<AppEvent>>>> = Rc::new(std::cell::RefCell::new(None));
+    // 协程句柄槽的另一份引用：use_coroutine 会 move 走 events_slot，
+    // 回填用的引用必须先留。
+    let events_slot_for_effect = events_slot.clone();
     let scope_for_hook = session_scope.clone();
     let events = use_coroutine(move |mut rx: UnboundedReceiver<AppEvent>| {
         // use_coroutine 的闭包是 FnMut：非 Copy 捕获在体内 clone，再进 async move。
@@ -1023,7 +1026,7 @@ fn app() -> Element {
     // 原实现声明了 events_slot_hook 却从未使用 → 槽恒 None ⇒ Deferred 回灌与
     // 超时双双静默失效（2026-12-01 CI 实录：persist ack lost + admitting 卡死）。
     {
-        let events_slot_effect = events_slot.clone();
+        let events_slot_effect = events_slot_for_effect;
         let events_for_slot = events.clone();
         use_effect(move || {
             *events_slot_effect.borrow_mut() = Some(events_for_slot.clone());
