@@ -21,7 +21,8 @@ set -o pipefail
 
 # —— 从脚本自身位置解析项目位置 ——
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASE="$(cd "$SCRIPT_DIR/.." && pwd)"
+# 脚本就在 chat-composer 根（crates/ app-web/ 都在它下面）——BASE 即脚本所在目录。
+BASE="$SCRIPT_DIR"
 cd "$BASE" || { echo "FATAL: cannot cd to $BASE" >&2; exit 1; }
 echo "== BASE: $BASE"
 
