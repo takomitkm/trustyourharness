@@ -217,6 +217,47 @@ fn text_slice(
     }
 }
 
+/// taino 文档 + 当前附件 rail → 提交快照（Phase C：结构化内容随提交携带）。
+///
+/// `text` 由 content 派生（§2.7）；附件只保留逻辑身份与元数据，字节留在 AssetStore
+/// （不进状态 JSON）。引用沿用现行"仅 ID + 未解析"形状。
+fn taino_snapshot(
+    doc: &taino_edit_core::Node,
+    assets: &[AssetMeta],
+    reference_ids: Vec<String>,
+) -> Snapshot {
+    use composer_core::content::{
+        AssetAvailability, AssetDescriptor, ComposerContent, ReferenceDescriptor,
+    };
+    use composer_core::ids::{AssetId, ReferenceId};
+    let document = composer_taino_adapter::document_from_taino(doc);
+    let content = ComposerContent {
+        document,
+        assets: assets
+            .iter()
+            .map(|meta| AssetDescriptor {
+                id: AssetId::new(meta.id.clone()),
+                name: meta.name.clone(),
+                media_type: meta.media_type.clone(),
+                size_bytes: meta.bytes,
+                alt: None,
+                send_as_file: false,
+                availability: AssetAvailability::Available,
+            })
+            .collect(),
+        references: reference_ids
+            .iter()
+            .map(|id| ReferenceDescriptor {
+                id: ReferenceId::new(id.clone()),
+                kind: "unresolved".to_string(),
+                label: None,
+                value: serde_json::json!({ "unresolved": true }),
+            })
+            .collect(),
+    };
+    Snapshot::from_content(content)
+}
+
 /// 扩展名 → MIME（demo 面够用的白名单；未知走 octet-stream）。
 #[cfg(target_arch = "wasm32")]
 fn mime_from_ext(name: &str) -> String {
@@ -653,8 +694,11 @@ fn app() -> Element {
                     ..Default::default()
                 },
             );
-        let exts: [&'static dyn taino_edit_extensions::Extension; 1] =
-            [&taino_edit_extensions::Paragraph];
+        let exts: [&'static dyn taino_edit_extensions::Extension; 3] = [
+            &taino_edit_extensions::Paragraph,
+            &taino_edit_extensions::Bold,
+            &taino_edit_extensions::Italic,
+        ];
         let schema = taino_edit_extensions::build_schema_with(base, &exts, "doc").expect("schema");
         let para = schema
             .node("paragraph", Default::default(), vec![], vec![])
@@ -761,12 +805,38 @@ fn app() -> Element {
         );
         // E3c FM09 配套：恢复的草稿写回 taino 编辑器（否则挂载后的空文本 Edit 会
         // 把恢复的草稿覆盖掉——IDB E2E 判据 3 实录）。
+        // Phase C：草稿带结构化内容时按文档恢复（段落/标记不变）；降级失败退回纯文本。
         #[cfg(target_arch = "wasm32")]
         if taino_mode {
-            let draft_text = host.state().draft.snapshot.text.clone();
-            if !draft_text.is_empty() {
+            let draft_snapshot = host.state().draft.snapshot.clone();
+            let restored_slice = if let Some(content) = draft_snapshot.content.clone() {
                 let schema = taino_editor_loop.peek().schema().clone();
-                let doc_slice = text_slice(&schema, &draft_text);
+                match composer_taino_adapter::nodes_from_document(&schema, &content.document) {
+                    Ok(nodes) => Some(taino_edit_dioxus::Slice::new(
+                        taino_edit_core::Fragment::from_nodes(nodes),
+                        0,
+                        0,
+                    )),
+                    Err(error) => {
+                        web_sys::console::error_1(
+                            &format!("restore content 降级为纯文本: {error}").into(),
+                        );
+                        if draft_snapshot.text.is_empty() {
+                            None
+                        } else {
+                            let schema = taino_editor_loop.peek().schema().clone();
+                            Some(text_slice(&schema, &draft_snapshot.text))
+                        }
+                    }
+                }
+            } else if draft_snapshot.text.is_empty() {
+                None
+            } else {
+                let schema = taino_editor_loop.peek().schema().clone();
+                Some(text_slice(&schema, &draft_snapshot.text))
+            };
+            if let Some(doc_slice) = restored_slice {
+                let schema = taino_editor_loop.peek().schema().clone();
                 let size = doc_content_size(&taino_editor_loop);
                 let mut tx = taino_editor_loop.peek().tr();
                 tx.transform()
@@ -1020,9 +1090,16 @@ fn app() -> Element {
                         let _ = index;
                         assets_loop.set(next.clone());
                         rejections_loop.set(Vec::new());
-                        let snapshot = composer_core::state::Snapshot {
-                            attachment_ids: next.iter().map(|a| a.id.clone()).collect(),
-                            ..host.state().draft.snapshot.clone()
+                        // Phase C：taino 主线重建结构化快照（附件身份进 content.assets）；
+                        // island/textarea 保持现行纯文本形状。
+                        let snapshot = if taino_mode {
+                            let guard = taino_editor_loop.peek();
+                            taino_snapshot(guard.doc(), &next, Vec::new())
+                        } else {
+                            composer_core::state::Snapshot {
+                                attachment_ids: next.iter().map(|a| a.id.clone()).collect(),
+                                ..host.state().draft.snapshot.clone()
+                            }
                         };
                         host.dispatch(Event::Edit { snapshot });
                         ledger.set(host.state().clone());
@@ -1037,9 +1114,14 @@ fn app() -> Element {
                     let mut next = assets_loop.read().clone();
                     next.retain(|a| a.id != asset_id);
                     assets_loop.set(next.clone());
-                    let snapshot = composer_core::state::Snapshot {
-                        attachment_ids: next.iter().map(|a| a.id.clone()).collect(),
-                        ..host.state().draft.snapshot.clone()
+                    let snapshot = if taino_mode {
+                        let guard = taino_editor_loop.peek();
+                        taino_snapshot(guard.doc(), &next, Vec::new())
+                    } else {
+                        composer_core::state::Snapshot {
+                            attachment_ids: next.iter().map(|a| a.id.clone()).collect(),
+                            ..host.state().draft.snapshot.clone()
+                        }
                     };
                     host.dispatch(Event::Edit { snapshot });
                     ledger.set(host.state().clone());
@@ -1065,9 +1147,14 @@ fn app() -> Element {
                             })
                             .collect();
                         assets_loop.set(ordered.clone());
-                        let snapshot = composer_core::state::Snapshot {
-                            attachment_ids: ordered.iter().map(|a| a.id.clone()).collect(),
-                            ..host.state().draft.snapshot.clone()
+                        let snapshot = if taino_mode {
+                            let guard = taino_editor_loop.peek();
+                            taino_snapshot(guard.doc(), &ordered, Vec::new())
+                        } else {
+                            composer_core::state::Snapshot {
+                                attachment_ids: ordered.iter().map(|a| a.id.clone()).collect(),
+                                ..host.state().draft.snapshot.clone()
+                            }
                         };
                         host.dispatch(Event::Edit { snapshot });
                         ledger.set(host.state().clone());
@@ -1241,9 +1328,13 @@ fn app() -> Element {
     {
         let taino_active = editor_mode_taino;
         use_effect(move || {
-            let doc_text = doc_plain_text(taino_editor.read().doc());
             if taino_active {
-                events.send(AppEvent::Runtime(Event::Edit { snapshot: Snapshot::text(doc_text) }));
+                // Phase C：草稿快照携带结构化内容（document 是唯一正文事实，
+                // text 只是派生投影）——恢复/提交都不再依赖纯文本近似。
+                let guard = taino_editor.read();
+                let snapshot = taino_snapshot(guard.doc(), &assets.read(), Vec::new());
+                drop(guard);
+                events.send(AppEvent::Runtime(Event::Edit { snapshot }));
             }
         });
     }
@@ -1258,6 +1349,8 @@ fn app() -> Element {
         let menu_open_up = menu_open.clone();
         let menu_open_down = menu_open.clone();
         let menu_open_esc = menu_open.clone();
+        // Phase C：Enter 提交携带按键当刻的完整内容（assets 供附件面身份）。
+        let assets_for_keys = assets.clone();
         let tx_up = tx.clone();
         let tx_down = tx.clone();
         let tx_esc = tx.clone();
@@ -1266,7 +1359,7 @@ fn app() -> Element {
             vec![
                 (
                     "Enter",
-                    Box::new(move |_state, _dispatch| {
+                    Box::new(move |state, _dispatch| {
                         // E3a：菜单开着 → Enter 接受候选（不提交，KD has_menu 契约）。
                         if menu_open_enter.get() {
                             tx.send(AppEvent::Menu(MenuAction::Accept));
@@ -1293,7 +1386,14 @@ fn app() -> Element {
                             can_submit: true, // 演示恒可提交；空草稿由 Runtime FD06 兜底
                         });
                         if matches!(verdict.kind, composer_keynav::VerdictKind::Submit) {
-                            tx.send(AppEvent::Runtime(Event::Submit));
+                            // Phase C：提交携带按键当刻的完整内容（不依赖上一条
+                            // document-changed/Edit 是否已送达）。
+                            let snap = taino_snapshot(
+                                state.doc(),
+                                &assets_for_keys.read(),
+                                Vec::new(),
+                            );
+                            tx.send(AppEvent::Runtime(Event::SubmitWith(Box::new(snap))));
                         }
                         true
                     }),
@@ -1344,6 +1444,33 @@ fn app() -> Element {
                     Box::new(|s, d| taino_edit_core::split_block(s, d)),
                 ),
                 ("Mod-z", Box::new(|s, d| taino_edit_extensions::undo_command()(s, d))),
+                // Phase C：可表示格式（粗体/斜体）——对选区应用标记。
+                (
+                    "Mod-b",
+                    Box::new(|state, dispatch| {
+                        let Some(mut dispatch) = dispatch else {
+                            return false;
+                        };
+                        let Some(mut tx) = composer_taino_adapter::toggle_mark(state, "bold") else {
+                            return false;
+                        };
+                        dispatch(tx);
+                        true
+                    }),
+                ),
+                (
+                    "Mod-i",
+                    Box::new(|state, dispatch| {
+                        let Some(mut dispatch) = dispatch else {
+                            return false;
+                        };
+                        let Some(mut tx) = composer_taino_adapter::toggle_mark(state, "italic") else {
+                            return false;
+                        };
+                        dispatch(tx);
+                        true
+                    }),
+                ),
             ],
         ))
     };
@@ -1579,7 +1706,17 @@ fn app() -> Element {
             }
             }
             div { class: "actions",
-                button { class: "primary", onclick: move |_| events.send(AppEvent::Runtime(Event::Submit)), disabled: draft_empty || admitting(), "发送" }
+                button { class: "primary", onclick: move |_| {
+                    if editor_mode_taino {
+                        // Phase C：发送按钮与 Enter 同源——携带按键当刻完整内容。
+                        let guard = taino_editor.peek();
+                        let snap = taino_snapshot(guard.doc(), &assets.peek(), Vec::new());
+                        drop(guard);
+                        events.send(AppEvent::Runtime(Event::SubmitWith(Box::new(snap))));
+                    } else {
+                        events.send(AppEvent::Runtime(Event::Submit));
+                    }
+                }, disabled: draft_empty || admitting(), "发送" }
                 button {
                     "data-testid": "end-turn",
                     onclick: move |_| {

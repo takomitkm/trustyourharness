@@ -48,6 +48,9 @@ pub enum Event {
     },
     /// 提交当前草稿（busy 模式决定 start/steer/none）。
     Submit,
+    /// 提交**按键当刻的完整内容**（Phase C）：不依赖上一条 `Edit` 是否已送达。
+    /// 与 `Submit` 同一语义（busy 模式 / 空内容拒绝 / 交接 + 空草稿同一次变更）。
+    SubmitWith(Box<Snapshot>),
     SetBusyMode(BusyEnter),
     /// [`Effect::Persist`] 的结果：ok=false 即 CAS 冲突或写失败。
     Persisted {
@@ -205,30 +208,19 @@ impl Runtime {
                 dirty = true;
             }
             Event::Submit => {
+                self.submit(clock, ids, &mut dirty);
+            }
+            Event::SubmitWith(snapshot) => {
+                // Phase C：按键当刻的完整内容随事件到达，不依赖上一条 Edit 是否送达。
                 if self.closed || self.admitting || self.inflight.is_some() {
                     return effects;
                 }
-                if !self.state.draft.snapshot.has_content() {
-                    return effects; // FD06：空草稿在 submit 处被拒。
+                if !snapshot.has_content() {
+                    return effects; // FD06：空内容在 submit 处被拒。
                 }
-                if self.state.active_turn.is_some() && self.busy_mode == BusyEnter::Queue {
-                    // 忙时排队：消息入队，本轮结束后由 pump 派发（FM11/12）。
-                }
-                let delivery = match (self.state.active_turn.is_some(), self.busy_mode) {
-                    (true, BusyEnter::Steer) => Delivery::Steer,
-                    _ => Delivery::Start,
-                };
-                let message = MessageId::new(ids.next_id());
-                let generation = GenerationId::new(ids.next_id());
-                let now = clock.now_ms();
-                // 交接 + 后继空草稿是同一次状态变更（FM01：一个持久化事务）。
-                match self.state.handoff(message, generation, delivery, now) {
-                    Err(_) => return effects,
-                    Ok(_) => {
-                        self.admitting = true;
-                        dirty = true;
-                    }
-                }
+                self.state.edit(*snapshot);
+                dirty = true;
+                self.submit(clock, ids, &mut dirty);
             }
             Event::SetBusyMode(mode) => self.busy_mode = mode,
             Event::Persisted { ok } => {
@@ -350,6 +342,34 @@ impl Runtime {
             effects.insert(0, Effect::Persist(Box::new(self.state.clone())));
         }
         effects
+    }
+
+    /// 提交当前草稿（`Submit` / `SubmitWith` 共用路径）。
+    ///
+    /// `SubmitWith` 先把按键当刻的完整内容写回草稿，再走同一交接逻辑——
+    /// 两条入口的 busy 模式、空内容拒绝、交接 + 空草稿同一次变更完全一致。
+    fn submit(&mut self, clock: &dyn Clock, ids: &mut dyn IdGen, dirty: &mut bool) {
+        if self.closed || self.admitting || self.inflight.is_some() {
+            return;
+        }
+        if !self.state.draft.snapshot.has_content() {
+            return; // FD06：空草稿在 submit 处被拒。
+        }
+        if self.state.active_turn.is_some() && self.busy_mode == BusyEnter::Queue {
+            // 忙时排队：消息入队，本轮结束后由 pump 派发（FM11/12）。
+        }
+        let delivery = match (self.state.active_turn.is_some(), self.busy_mode) {
+            (true, BusyEnter::Steer) => Delivery::Steer,
+            _ => Delivery::Start,
+        };
+        let message = MessageId::new(ids.next_id());
+        let generation = GenerationId::new(ids.next_id());
+        let now = clock.now_ms();
+        // 交接 + 后继空草稿是同一次状态变更（FM01：一个持久化事务）。
+        if self.state.handoff(message, generation, delivery, now).is_ok() {
+            self.admitting = true;
+            *dirty = true;
+        }
     }
 
     /// 队列推进：无阻塞时派发第一条符合条件的 queued（规则本体在 ledger::begin_next）。
@@ -539,6 +559,38 @@ mod tests {
         );
         assert_eq!(runtime.state().draft.snapshot.text, "B", "迟到接纳不擦 B");
         assert_eq!(runtime.state().submissions[0].status, Status::Accepted);
+    }
+
+    /// Phase C：`SubmitWith` 携带按键当刻的完整内容——不依赖先前的 `Edit` 是否送达。
+    #[test]
+    fn submit_with_carries_content_without_prior_edit() {
+        let clock = FixedClock(RefCell::new(100));
+        let mut ids = SeqIds(RefCell::new(0));
+        let mut runtime = fresh();
+        let content = composer_core::content::ComposerContent::from_plain_text("键击当刻");
+        let snapshot = Snapshot::from_content(content.clone());
+        let effects = runtime.step(Event::SubmitWith(Box::new(snapshot)), &clock, &mut ids);
+        // 任务 01 闸门仍成立：写未确认不派发，但提交流必须产生 Persist。
+        assert!(effect_ids(&effects).is_empty(), "写未确认不派发");
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Persist(_))),
+            "提交流产生落盘"
+        );
+        assert!(runtime.is_admitting());
+        let submission = &runtime.state().submissions[0];
+        assert_eq!(submission.status, Status::Queued);
+        assert_eq!(submission.snapshot.text, "键击当刻");
+        assert_eq!(
+            submission.snapshot.content.as_ref().unwrap(),
+            &content,
+            "结构化内容随提交进入 outbox（不依赖先前 Edit）"
+        );
+        assert!(
+            runtime.state().draft.snapshot.text.is_empty(),
+            "交接后草稿为空（FM01）"
+        );
+        let effects = runtime.step(Event::Persisted { ok: true }, &clock, &mut ids);
+        assert_eq!(effect_ids(&effects).len(), 1, "落盘确认后派发恰好一次");
     }
 
     /// FM03：传输异常即 unknown，不自动重发、不恢复草稿。

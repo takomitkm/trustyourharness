@@ -21,7 +21,8 @@ await writeFile(distRoot + "index.html", INDEX_HTML);
 
 const server = await startStaticServer(distRoot);
 const browser = await chromium.launch({ channel: launchChannel(), headless: true });
-const page = await (await browser.newContext()).newPage();
+const context = await browser.newContext();
+const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
 // 诊断期：全量 console（任务 02 的 Deferred 回灌时序需要看页面侧日志）。
@@ -130,8 +131,59 @@ await typeInEditor("selection test");
 await page.waitForTimeout(200);
 check("7a re-render 后文本保持", (await editorText())?.includes("selection test"), await editorText());
 
-// ═══ 8. 无未捕获错误 ═══
-check("8a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
+// ═══ 8. Phase C：结构化内容随提交（两段 + 真实标记）═══
+// 用户链：输入两段 → 选中第二段 → Ctrl+B / Ctrl+I（可表示格式）→ Enter 提交。
+const richPage = await context.newPage();
+await richPage.goto(`${server.url}?editor=taino&scope=taino-rich-${Date.now()}`);
+await richPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await richPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await richPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await richPage.keyboard.type("第一段");
+await richPage.keyboard.press("Shift+Enter");
+await richPage.keyboard.type("第二段格式");
+// 选中第二段文本（与鼠标选择同源：DOM Range → taino selection）。
+await richPage.evaluate(() => {
+  const root = document.querySelector('[contenteditable="true"]');
+  const blocks = Array.from(root.children).filter((el) => (el.textContent ?? "").length > 0);
+  const target = blocks[blocks.length - 1];
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  const text = walker.nextNode();
+  const range = document.createRange();
+  range.setStart(text, 0);
+  range.setEnd(text, text.textContent.length);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  root.focus();
+});
+await richPage.keyboard.press("Control+b");
+await richPage.keyboard.press("Control+i");
+await richPage.waitForTimeout(250);
+const richView = await richPage.evaluate(() => window.__composerView());
+const draftSnap = richView?.state?.draft?.snapshot;
+const draftBlocks = draftSnap?.content?.document?.blocks ?? [];
+const marksOf = (block) => (block?.children ?? []).flatMap((child) => child.marks ?? []);
+check("8a 草稿携带结构化内容（两段）", draftBlocks.length === 2, JSON.stringify(draftBlocks.map((b) => b.type)));
+check("8b 标记进入草稿（粗体+斜体）", marksOf(draftBlocks[1]).includes("bold") && marksOf(draftBlocks[1]).includes("italic"), JSON.stringify(marksOf(draftBlocks[1])));
+// Enter 提交：携带按键当刻完整内容（不依赖上一条 document-changed/Edit）。
+await richPage.keyboard.press("Enter");
+await richPage.waitForFunction(() => window.__composerView()?.state?.submissions?.[0]?.status === "accepted", undefined, { timeout: 15000 });
+const richSubmitted = (await richPage.evaluate(() => window.__composerView()))?.state?.submissions?.[0]?.snapshot;
+const submittedBlocks = richSubmitted?.content?.document?.blocks ?? [];
+check("8c 提交携带当刻完整内容（两段）", submittedBlocks.length === 2, JSON.stringify({ text: richSubmitted?.text, blocks: submittedBlocks.length }));
+check("8d 提交保留格式（第二段粗体+斜体）", marksOf(submittedBlocks[1]).includes("bold") && marksOf(submittedBlocks[1]).includes("italic"), JSON.stringify(marksOf(submittedBlocks[1])));
+check("8e 纯文本投影正确", richSubmitted?.text === "第一段\n第二段格式", JSON.stringify(richSubmitted?.text));
+// 8f：打完字立刻 Enter（不等 document-changed）→ 提交内容仍完整。
+await richPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await richPage.keyboard.type("即时提交");
+await richPage.keyboard.press("Enter");
+await richPage.waitForFunction(() => window.__composerView()?.state?.submissions?.[1]?.status === "accepted", undefined, { timeout: 15000 });
+const immediate = (await richPage.evaluate(() => window.__composerView()))?.state?.submissions?.[1]?.snapshot;
+check("8f 立即提交携带当刻内容", immediate?.text === "即时提交" && (immediate?.content?.document?.blocks?.length ?? 0) === 1, JSON.stringify({ text: immediate?.text, blocks: immediate?.content?.document?.blocks?.length }));
+await richPage.close();
+
+// ═══ 9. 无未捕获错误 ═══
+check("9a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
 
 const failed = results.filter((item) => !item.pass);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

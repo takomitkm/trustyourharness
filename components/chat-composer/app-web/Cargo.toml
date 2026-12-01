@@ -19,6 +19,7 @@ desktop = ["dioxus/desktop"]
 [dependencies]
 dioxus = { version = "0.7" }
 composer-core = { path = "../crates/composer-core" }
+composer-taino-adapter = { path = "../crates/composer-taino-adapter" }
 composer-keynav = { path = "../crates/composer-keynav" }
 composer-completion = { path = "../crates/composer-completion" }
 composer-intake = { path = "../crates/composer-intake" }

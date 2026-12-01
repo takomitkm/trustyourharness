@@ -1,0 +1,11 @@
+[package]
+name = "composer-taino-adapter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composer-core = { path = "../composer-core" }
+taino-edit-core = "0.7"
+
+[dev-dependencies]
+taino-edit-extensions = "0.7"
