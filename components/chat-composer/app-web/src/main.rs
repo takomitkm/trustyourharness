@@ -53,12 +53,13 @@ thread_local! {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
 thread_local! {
     /// 运行时门控镜像（任务 02 判据用）：(paused, admitting)。
     static RUNTIME_FLAGS: std::cell::RefCell<(bool, bool)> = const { std::cell::RefCell::new((false, false)) };
 }
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
 pub fn composer_view_json() -> String {
     let state = LEDGER_MIRROR.with(|cell| {
         cell.borrow().as_ref().map(|state| serde_json::to_value(state).expect("ledger serializes")).unwrap_or(serde_json::json!({}))
