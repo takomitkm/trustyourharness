@@ -80,7 +80,12 @@ check("3 移除（卡片+ids 同步）", cards?.length === 1 && view.state.draft
 await page.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
 await page.keyboard.type("with file");
 await page.keyboard.press("Enter");
-await page.waitForFunction(() => window.__composerView()?.state?.submissions?.length === 1, undefined, { timeout: 15000 });
+// 任务 02：落盘异步 → 等 accepted（不能等数量，数量在交接时就到了）。
+await page.waitForFunction(
+  () => window.__composerView()?.state?.submissions?.[0]?.status === "accepted",
+  undefined,
+  { timeout: 15000 },
+);
 view = await composerView();
 check("4a 提交 Accepted", view.state.submissions[0]?.status === "accepted");
 check("4b outbox 快照带 attachment_ids", view.state.submissions[0]?.snapshot?.attachment_ids?.length === 1, JSON.stringify(view.state.submissions[0]?.snapshot));
@@ -93,7 +98,13 @@ await page.evaluate(() => document.querySelector('[contenteditable="true"]').foc
 await page.keyboard.press("Enter");
 let diag5 = null;
 try {
-  await page.waitForFunction(() => window.__composerView()?.state?.submissions?.length === 1, undefined, { timeout: 15000 });
+  // 任务 02 起落盘是异步的：submissions.length===1 只代表交接已完成（Queued），
+  // 还要等落盘确认 → 派发 → accepted。就绪条件必须盯状态，不能盯数量。
+  await page.waitForFunction(
+    () => window.__composerView()?.state?.submissions?.[0]?.status === "accepted",
+    undefined,
+    { timeout: 15000 },
+  );
 } catch {
   diag5 = await page.evaluate(() => ({
     subs: window.__composerView()?.state?.submissions?.length,

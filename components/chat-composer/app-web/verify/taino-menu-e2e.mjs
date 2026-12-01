@@ -99,7 +99,12 @@ check("5 slash 触发（2 命令）", items?.length === 2, JSON.stringify(items)
 await freshPage();
 await page.keyboard.type("hello");
 await page.keyboard.press("Enter");
-await page.waitForFunction(() => window.__composerView()?.state?.submissions?.length === 1, undefined, { timeout: 10000 });
+// 任务 02：落盘异步 → 等 accepted（数量在交接时就到了，不代表派发完成）。
+await page.waitForFunction(
+  () => window.__composerView()?.state?.submissions?.[0]?.status === "accepted",
+  undefined,
+  { timeout: 10000 },
+);
 view = await composerView();
 check("6 无菜单 Enter 恢复提交", view.state.submissions[0]?.status === "accepted" && view.state.submissions[0]?.snapshot?.text === "hello", JSON.stringify(view.state.submissions));
 
