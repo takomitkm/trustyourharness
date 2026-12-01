@@ -36,6 +36,11 @@ const waitForOutbox = (index, status) => page.waitForFunction(
     ([index, status]) => window.__composerView()?.state?.submissions?.[index]?.status === status,
     [index, status], { timeout: 15000 },
 );
+// 任务 02：Submit 后到落盘确认前是 admitting 窗口（FM07 只读，窗口内 Edit/Submit 被丢弃）。
+const waitNotAdmitting = () => page.waitForFunction(
+    () => window.__composerView()?.runtime?.admitting === false,
+    undefined, { timeout: 15000 },
+);
 
 // ═══ 1. 启动 + taino 挂载 ═══
 await page.goto(`${server.url}?editor=taino`);
@@ -104,11 +109,14 @@ await page.waitForFunction(() => window.__composerView()?.state?.submissions?.le
 view = await composerView();
 check("6a turn 活跃期间第二条入队", view.state.submissions[1]?.status === "queued", view.state.submissions[1]?.status);
 check("6b turn 激活", view.state.active_turn !== null, view.state.active_turn);
+// 任务 02：落盘真异步 → Submit 后有 admitting 窗口（FM07 只读，窗口内输入被丢弃）。
+await waitNotAdmitting();
 await typeInEditor("第三条");
 await page.keyboard.press("Enter");
 await page.waitForFunction(() => window.__composerView()?.state?.submissions?.length === 3, undefined, { timeout: 10000 });
 view = await composerView();
 check("6c 第三条继续排队（FIFO 尾部）", view.state.submissions[2]?.status === "queued", view.state.submissions[2]?.status);
+await waitNotAdmitting();
 await page.getByTestId("end-turn").click();
 await page.waitForFunction(() => window.__composerView()?.state?.submissions?.[1]?.status === "accepted", undefined, { timeout: 10000 });
 check("6d end-turn 派发队首（FM12 FIFO）", (await composerView()).state.submissions[1]?.status === "accepted");

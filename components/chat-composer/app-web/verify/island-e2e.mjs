@@ -32,6 +32,12 @@ const waitForOutbox = (index, status) => page.waitForFunction(
     ([index, status]) => window.__composerView()?.state?.submissions?.[index]?.status === status,
     [index, status], { timeout: 15000 },
 );
+// 任务 02：落盘为真异步后，Submit 后到 Persisted 确认前处于 admitting 窗口（FM07 只读：
+// 窗口内 Edit/Submit 都被运行时丢弃）。E2E 必须在窗口关闭后再输入，否则"打了字但草稿没变"。
+const waitNotAdmitting = () => page.waitForFunction(
+    () => window.__composerView()?.runtime?.admitting === false,
+    undefined, { timeout: 15000 },
+);
 const typeInIsland = async (text) => {
   await page.evaluate(() => document.querySelector("[data-lexical-root]").focus());
   await page.keyboard.insertText(text);
@@ -130,12 +136,14 @@ await page.waitForFunction(() => window.__composerView()?.state?.submissions?.le
 view = await composerView();
 check("6a turn 活跃期间第二条入队", view.state.submissions[1]?.status === "queued", view.state.submissions[1]?.status);
 check("6b turn 激活", view.state.active_turn !== null, view.state.active_turn);
+await waitNotAdmitting();
 await page.evaluate(() => { window.__islandEvents = []; });
 await typeInIsland("第三条");
 await page.keyboard.press("Enter");
 await page.waitForFunction(() => window.__composerView()?.state?.submissions?.length === 3, undefined, { timeout: 10000 });
 view = await composerView();
 check("6c 第三条继续排队（FIFO 尾部）", view.state.submissions[2]?.status === "queued", view.state.submissions[2]?.status);
+await waitNotAdmitting();
 await page.getByTestId("end-turn").click();
 await page.waitForFunction(() => window.__composerView()?.state?.submissions?.[1]?.status === "accepted", undefined, { timeout: 10000 });
 check("6d end-turn 派发队首（FM12 FIFO）", (await composerView()).state.submissions[1]?.status === "accepted");
