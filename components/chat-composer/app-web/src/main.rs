@@ -1344,6 +1344,16 @@ fn app() -> Element {
     // History 的 undo 绑定一并挂上（Mod-z）。
     let taino_keymap = {
         let ime = ime.clone();
+        // 扩展注册的真实标记名：Bold → strong，Italic → em（taino-edit-extensions 0.7）。
+        let schema_for_keys = taino_editor.peek().schema().clone();
+        let strong_mark = schema_for_keys
+            .mark_type("strong")
+            .expect("strong mark (Bold extension)")
+            .clone();
+        let em_mark = schema_for_keys
+            .mark_type("em")
+            .expect("em mark (Italic extension)")
+            .clone();
         let mut tx = events.clone();
         let menu_open_enter = menu_open.clone();
         let menu_open_up = menu_open.clone();
@@ -1444,33 +1454,10 @@ fn app() -> Element {
                     Box::new(|s, d| taino_edit_core::split_block(s, d)),
                 ),
                 ("Mod-z", Box::new(|s, d| taino_edit_extensions::undo_command()(s, d))),
-                // Phase C：可表示格式（粗体/斜体）——对选区应用标记。
-                (
-                    "Mod-b",
-                    Box::new(|state, dispatch| {
-                        let Some(mut dispatch) = dispatch else {
-                            return false;
-                        };
-                        let Some(mut tx) = composer_taino_adapter::toggle_mark(state, "bold") else {
-                            return false;
-                        };
-                        dispatch(tx);
-                        true
-                    }),
-                ),
-                (
-                    "Mod-i",
-                    Box::new(|state, dispatch| {
-                        let Some(mut dispatch) = dispatch else {
-                            return false;
-                        };
-                        let Some(mut tx) = composer_taino_adapter::toggle_mark(state, "italic") else {
-                            return false;
-                        };
-                        dispatch(tx);
-                        true
-                    }),
-                ),
+                // Phase C：可表示格式（粗体/斜体）——扩展自己的标记类型
+                //（Bold → strong，Italic → em）交给核心 toggle_mark（含撤销语义）。
+                ("Mod-b", Box::new(taino_edit_core::toggle_mark(strong_mark))),
+                ("Mod-i", Box::new(taino_edit_core::toggle_mark(em_mark))),
             ],
         ))
     };

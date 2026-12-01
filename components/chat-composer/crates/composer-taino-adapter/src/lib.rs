@@ -73,8 +73,8 @@ fn inline_from_node(node: &Node, id: String) -> InlineNode {
 
 fn mark_from_taino(name: &str) -> Option<TextMark> {
     match name {
-        "bold" => Some(TextMark::Bold),
-        "italic" => Some(TextMark::Italic),
+        "strong" | "bold" => Some(TextMark::Bold),
+        "em" | "italic" => Some(TextMark::Italic),
         "underline" => Some(TextMark::Underline),
         "strikethrough" => Some(TextMark::Strikethrough),
         "code" => Some(TextMark::Code),
@@ -84,8 +84,9 @@ fn mark_from_taino(name: &str) -> Option<TextMark> {
 
 fn mark_name_from_domain(mark: TextMark) -> &'static str {
     match mark {
-        TextMark::Bold => "bold",
-        TextMark::Italic => "italic",
+        // taino-edit-extensions 的真实标记名（Bold → strong，Italic → em）。
+        TextMark::Bold => "strong",
+        TextMark::Italic => "em",
         TextMark::Underline => "underline",
         TextMark::Strikethrough => "strikethrough",
         TextMark::Code => "code",
@@ -180,28 +181,6 @@ fn make_paragraph(schema: &Schema, children: Vec<Node>) -> Result<Node, String> 
         .map_err(|error| format!("taino 段落节点构造失败: {error:?}"))
 }
 
-/// 测试/应用共用：应用标记到当前选区（粗体/斜体快捷键）。
-/// 返回是否产生了事务（选区为空 → None）。
-pub fn toggle_mark(
-    state: &taino_edit_core::EditorState,
-    mark_name: &str,
-) -> Option<taino_edit_core::Transaction> {
-    let schema = state.schema();
-    let mark_type = schema.mark_type(mark_name)?;
-    let mark = mark_type.create(Attrs::new());
-    let selection = state.selection();
-    let from = selection.from();
-    let to = selection.to(state.doc());
-    if from >= to {
-        return None;
-    }
-    let mut tx = state.tr();
-    tx.transform()
-        .add_mark(from, to, mark, schema)
-        .ok()?;
-    Some(tx)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,8 +220,8 @@ mod tests {
     #[test]
     fn taino_document_maps_paragraphs_and_marks() {
         let schema = test_schema();
-        let bold = schema.mark_type("bold").unwrap().create(Attrs::new());
-        let italic = schema.mark_type("italic").unwrap().create(Attrs::new());
+        let bold = schema.mark_type("strong").unwrap().create(Attrs::new());
+        let italic = schema.mark_type("em").unwrap().create(Attrs::new());
         let p0 = vec![schema.text("第一段", Vec::new()).unwrap()];
         let p1 = vec![
             schema.text("加粗", vec![bold]).unwrap(),
