@@ -1,5 +1,6 @@
 # chat-composer CI（A+ 仓库约定：只手动跑，workflow_dispatch）。
-# 四步：workspace Rust 测试 → wasm32 构建 + bindgen → island bundle → 四套浏览器 E2E。
+# 步骤：wasm guest fixture → workspace Rust 测试 → wasm32 构建 + bindgen → island bundle
+# → 七套浏览器 E2E（taino 基线/菜单/附件/IDB/网络/插件 + island 回归）。
 # E2E 在 ubuntu runner 的 bundled chromium 上跑（CE_BROWSER_CHANNEL=chromium）；
 # 校机 Windows/msedge 仍是权威环境，本工作流是跨平台回归面。
 name: composer
@@ -89,6 +90,18 @@ jobs:
         working-directory: components/chat-composer/app-web/verify
         run: node island-e2e.mjs
 
+      - name: E2E — taino IDB 持久化（6）
+        working-directory: components/chat-composer/app-web/verify
+        run: node taino-idb-e2e.mjs
+
+      - name: E2E — taino 不可靠网络（12）
+        working-directory: components/chat-composer/app-web/verify
+        run: node taino-network-e2e.mjs
+
+      - name: E2E — taino 插件面（9）
+        working-directory: components/chat-composer/app-web/verify
+        run: node taino-plugins-e2e.mjs
+
       - name: E2E 汇总
         if: always()
-        run: echo "四套 E2E 步骤结论见上；任一非零即本 run 失败"
+        run: echo "七套 E2E 步骤结论见上；任一非零即本 run 失败"

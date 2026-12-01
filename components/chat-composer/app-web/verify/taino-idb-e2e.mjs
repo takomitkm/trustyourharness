@@ -28,6 +28,7 @@ page.on("console", (m) => { const t = m.text(); if (m.type() === "error" || t.st
 const results = [];
 const check = (name, cond, detail) => { results.push({ name, pass: Boolean(cond), detail }); console.log(`${cond ? "✔" : "✖"} ${name}${cond ? "" : ` — ${detail}`}`); };
 const composerView = () => page.evaluate(() => window.__composerView());
+// 任务 02：记录形状 = { revision, state }（state 是 ScopeState JSON 字符串）。
 const readIdb = (scope) => page.evaluate(async (scope) => {
   const db = await new Promise((resolve, reject) => {
     const req = indexedDB.open("composer-rust-state", 1);
@@ -41,6 +42,12 @@ const readIdb = (scope) => page.evaluate(async (scope) => {
     req.onerror = () => resolve(null);
   });
 }, scope);
+// 取出 state 字符串（旧格式兼容：记录本身是字符串）。
+const readState = (record) => {
+  if (typeof record === "string") return record;
+  if (record && typeof record.state === "string") return record.state;
+  return null;
+};
 
 await page.goto(`${server.url}?editor=taino&scope=${scope}`);
 await page.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
@@ -65,7 +72,7 @@ await page.waitForFunction(async (scope) => {
     req.onsuccess = () => resolve(req.result ?? null);
     req.onerror = () => resolve(null);
   });
-  const st = (() => { try { const pp = JSON.parse(rec ?? "null"); return pp ? pp.submissions.length + ":" + (pp.submissions[0]?.status ?? "-") + ":" + pp.draft.snapshot.text : "null"; } catch { return "unparsed"; } })();
+  const st = (() => { try { const raw = (rec && typeof rec === "object" && typeof rec.state === "string") ? rec.state : rec; const pp = JSON.parse(raw ?? "null"); return pp ? pp.submissions.length + ":" + (pp.submissions[0]?.status ?? "-") + ":" + pp.draft.snapshot.text : "null"; } catch { return "unparsed"; } })();
   if (!window.__pollLog) window.__pollLog = [];
   window.__pollLog.push(st);
   return st.startsWith("1:accepted");
@@ -73,15 +80,19 @@ await page.waitForFunction(async (scope) => {
 const record = await readIdb(scope);
 const pollLog = await page.evaluate(() => window.__pollLog ?? []);
 console.log("poll sequence:", JSON.stringify(pollLog.slice(0, 10)));
-const parsed = (() => { try { return JSON.parse(record); } catch { return null; } })();
+const stateJson = readState(record);
+const parsed = (() => { try { return JSON.parse(stateJson ?? "null"); } catch { return null; } })();
 console.log("1 parsed:", JSON.stringify({
   keys: parsed ? Object.keys(parsed) : null,
   draftText: parsed?.draft?.snapshot?.text,
   subs: parsed?.submissions?.length,
   sub0: parsed?.submissions?.[0]?.status,
 }));
-check("1a IDB 有记录", typeof record === "string" && record.includes("persisted hello"), typeof record === "string" ? record.slice(0, 120) : JSON.stringify(record));
+check("1a IDB 有记录", typeof stateJson === "string" && stateJson.includes("persisted hello"), typeof stateJson === "string" ? stateJson.slice(0, 120) : JSON.stringify(record));
 check("1b 记录含 accepted 提交", parsed?.submissions?.[0]?.status === "accepted", JSON.stringify(parsed?.submissions?.[0]?.status ?? "unparsed"));
+// 任务 02：记录带存储 revision（CAS 依据）且单调递增。
+const revision = (record && typeof record === "object" && typeof record.revision === "number") ? record.revision : -1;
+check("1c 记录带存储 revision（CAS 依据）", revision >= 1, JSON.stringify({ revision }));
 
 
 // 2. reload 恢复（FM09）：outbox Accepted 恢复
