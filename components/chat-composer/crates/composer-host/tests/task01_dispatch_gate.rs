@@ -293,7 +293,8 @@ fn task01_deferred_host_does_not_dispatch_before_persisted_ack() {
     });
     host.dispatch(Event::Submit);
     // 宿主已受理落盘，但尚未回灌结果。
-    assert_eq!(host.executor_mut().accepted.get(), 1, "落盘已受理");
+    // Edit（草稿变更）与 Submit（交接）各产生一次 Persist。
+    assert_eq!(host.executor_mut().accepted.get(), 2, "落盘已受理（Edit+Submit 两次）");
     assert_eq!(
         host.executor_mut().deliver_count.get(),
         0,
