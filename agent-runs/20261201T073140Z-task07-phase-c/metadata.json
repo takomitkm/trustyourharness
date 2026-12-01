@@ -1,0 +1,28 @@
+{
+  "id": "20261201T073140Z",
+  "title": "任务 07：Bridge V2 Phase C — taino Web 结构化内容、V2 记录与迁移、AssetStore",
+  "created_at_utc": "2026-12-01T07:31:40Z",
+  "agent": "ZCode",
+  "model": "new-provider/group/group",
+  "tools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Bash"
+  ],
+  "related_commits": [
+    "9865641",
+    "80bd05f",
+    "be5179e",
+    "5e80635",
+    "444450a",
+    "263a306",
+    "3ee045b",
+    "3d6badd",
+    "818ed0d",
+    "d55b6a9"
+  ],
+  "task_status": "completed",
+  "notes": "Snapshot 携带结构化 content（document 唯一事实）；SubmitWith 按键当刻完整内容；composer-taino-adapter（strong/em 标记、显式降级、空文本不造零宽节点）；IDB 切 V2 信封写 <scope>:v2 + 旧键只读迁移/中断重试/未知版本阻断；AssetStore 字节按 asset id、状态 JSON 无字节、缺 blob 显示缺失。测试：GHA 46605976726 + 46609798578 success（七套 E2E 全过）。偏差：工作提交推送于 Run 目录建立之前，提交信息未带 (Run 20261201T073140Z)——已推送历史未改写。未切宿主：Lexical/React/Desktop（按要求）。",
+  "reconstructed": false
+}

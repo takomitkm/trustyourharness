@@ -117,12 +117,18 @@
    在"第三条"处超时——island/taino 都只等 `submissions.length === 2`（交接时即成立），
    接着 `insertText`+Enter 时落盘确认尚未回来，`Edit` 被丢、`Submit` 被空草稿拒绝。
    这是"数量不是派发行为"的同一纪律在输入侧的补课；修法见上（run 46589573566 全绿）。
+8. **被覆盖写 job 的 ack 提前回 `true`（第五处，CI 抓回）**：防抖写循环把"被新快照覆盖"
+   的旧 job 直接回灌成功（假设新 job 会写成功）——但新 job 自己也可能 CAS 冲突失败，
+   旧 ack 已骗过 Runtime ⇒ **未落盘就派发**。run 46595818271 实录：两标签页用例里冲突方
+   同时出现 `accepted`（派发过）与 `paused`（写失败）。修法：被覆盖 job 的等待者**并入**
+   新 job，随同一次 CAS 的真实结果一起回灌（commit d8a9870；run 46597568028 全绿）。
 
 ## 已知问题 / 边界
 
-- 任务 07（Bridge V2 Phase C：taino Web 接结构化内容）未开始
-- 任务 04 剩余：隔离目录无旧产物验证（CI 统一入口已做，commit e5df37d）
+- 任务 04 的隔离目录钻取已完成：见 `agent-runs/20261201T023000Z` 之外的
+  `.github/workflows/verify-isolated.yml` 与 plan 表 04 行（run 46595810296）
 - 任务 06 的真实旧快照演练与原子写路径已由后续 Run 补齐：
   `agent-runs/20261201T031252Z-task06-legacy-migration/`
+- 任务 07（Phase C）已完成：见 `agent-runs/20261201T073140Z-task07-phase-c/`
 - 任务 08 只交设计（`docs/architecture/run-rollback-design.md`），回滚能力未实现
 - 真实 OS IME 矩阵仍为人工面
