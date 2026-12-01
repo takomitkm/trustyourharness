@@ -613,7 +613,6 @@ fn app() -> Element {
         let session_scope = session_scope.clone();
         let delivery_scenario = delivery_scenario.clone();
         let events_slot_for_exec = events_slot.clone();
-        let events_slot_hook = events_slot.clone();
         async move {
         // E3c FM09 → 任务 02：读整条记录（state + store revision）。
         // 坏记录不静默当首次启动：记 error 后保留记录、全新台账从 revision+1 起写，
@@ -1019,6 +1018,17 @@ fn app() -> Element {
         }
         }
     });
+
+    // 回填协程句柄：persist 的异步回灌与 ScheduleTimeout 都靠它。
+    // 原实现声明了 events_slot_hook 却从未使用 → 槽恒 None ⇒ Deferred 回灌与
+    // 超时双双静默失效（2026-12-01 CI 实录：persist ack lost + admitting 卡死）。
+    {
+        let events_slot_effect = events_slot.clone();
+        let events_for_slot = events.clone();
+        use_effect(move || {
+            *events_slot_effect.borrow_mut() = Some(events_for_slot.clone());
+        });
+    }
 
     // E3d 测试钩子：E2E 注入回执/超时（不可靠网络判据的驱动面）。
     // 注册在 use_coroutine 之后——events 句柄此处已可用（协程内注册曾因槽位时序失效）。
