@@ -51,9 +51,13 @@ jobs:
       - name: Bridge wasm build + bindgen
         working-directory: components/chat-composer/crates/composer-bridge-wasm
         run: |
-          cargo build --release --target wasm32-unknown-unknown
+          set -euxo pipefail
+          cargo build --release --target wasm32-unknown-unknown -p composer-bridge-wasm
+          ls -la ../../target/wasm32-unknown-unknown/release/composer_bridge_wasm.wasm
+          rm -rf pkg
           wasm-bindgen --target web --out-dir pkg --out-name composer_bridge_wasm \
             ../../target/wasm32-unknown-unknown/release/composer_bridge_wasm.wasm
+          ls -la pkg/
 
       - name: app-react deps + typecheck + build demo
         working-directory: components/chat-composer/app-react
