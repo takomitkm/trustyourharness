@@ -5,6 +5,8 @@ UI 走 Dioxus。旧 TypeScript 实现与旧 Rust 参考核心封存在 [`archive
 
 许可证：GPL-3.0（与仓库 LICENSE 一致）。
 
+**当前状态以 [docs/current-status.md](docs/current-status.md) 为准**（本文其余部分是结构与设计说明）。
+
 ## 目录
 
 ```
@@ -25,7 +27,7 @@ app-web/                  Dioxus 0.7 web 演示面板（独立 workspace，不�
 ## 测试与门禁
 
 ```sh
-cargo test --workspace          # 78 项原生测试（校机门禁第一步）
+cargo test --workspace          # Rust 原生测试（门禁第一步；用例数会变，见 CI 实际结果）
 cargo build --release           # release 构建检查
 cd app-web
 cargo check --target wasm32-unknown-unknown   # Web Runtime 编译级验证
@@ -62,7 +64,9 @@ impl Plugin for AttachmentToolsPlugin {
 - 接线 composer-core 台账真实状态：草稿编辑、可靠提交（交接 + 后继空草稿）、
   轮次推进（结束本轮后派发排队消息）、逐条取回、拒绝重试。
 - Enter/IME 仲裁接 composer-keynav：组合中的 Enter 交给输入法，绝不误发。
-- 传输为本地回环（立刻接纳），HTTP/IndexedDB 适配层随后接入；当前状态仅存活于页面内存。
+- 传输为本地回环（立刻接纳），HTTP 适配层随后接入。
+- **IndexedDB 持久化已接入**（事务级 CAS：记录带存储 revision，写成功只认事务 complete；
+  见 [docs/current-status.md](docs/current-status.md) 与 `taino-idb-e2e.mjs`）。
 - 运行需 dx/trunk 打包；CI 目前做 wasm32 编译级验证（诚实缺席：未做端到端浏览器运行）。
 
 ## 路线（对齐计划书）
