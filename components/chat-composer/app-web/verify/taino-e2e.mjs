@@ -174,12 +174,16 @@ check("8c 提交携带当刻完整内容（两段）", submittedBlocks.length ==
 check("8d 提交保留格式（第二段粗体+斜体）", marksOf(submittedBlocks[1]).includes("bold") && marksOf(submittedBlocks[1]).includes("italic"), JSON.stringify(marksOf(submittedBlocks[1])));
 check("8e 纯文本投影正确", richSubmitted?.text === "第一段\n第二段格式", JSON.stringify(richSubmitted?.text));
 // 8f：打完字立刻 Enter（不等 document-changed）→ 提交内容仍完整。
+// 首条 accepted 后轮次活跃 → 第二条按 FM11 排队；内容在交接当刻就应完整。
 await richPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
 await richPage.keyboard.type("即时提交");
 await richPage.keyboard.press("Enter");
-await richPage.waitForFunction(() => window.__composerView()?.state?.submissions?.[1]?.status === "accepted", undefined, { timeout: 15000 });
-const immediate = (await richPage.evaluate(() => window.__composerView()))?.state?.submissions?.[1]?.snapshot;
-check("8f 立即提交携带当刻内容", immediate?.text === "即时提交" && (immediate?.content?.document?.blocks?.length ?? 0) === 1, JSON.stringify({ text: immediate?.text, blocks: immediate?.content?.document?.blocks?.length }));
+await richPage.waitForFunction(() => window.__composerView()?.state?.submissions?.length === 2, undefined, { timeout: 10000 });
+const immediate = (await richPage.evaluate(() => window.__composerView()))?.state?.submissions?.[1];
+check("8f 立即提交携带当刻内容（queued 快照）", immediate?.status === "queued" && immediate?.snapshot?.text === "即时提交" && (immediate?.snapshot?.content?.document?.blocks?.length ?? 0) === 1, JSON.stringify({ status: immediate?.status, text: immediate?.snapshot?.text, blocks: immediate?.snapshot?.content?.document?.blocks?.length }));
+await richPage.getByTestId("end-turn").click();
+await richPage.waitForFunction(() => window.__composerView()?.state?.submissions?.[1]?.status === "accepted", undefined, { timeout: 10000 });
+check("8g 排队后派发内容不变", (await richPage.evaluate(() => window.__composerView()))?.state?.submissions?.[1]?.snapshot?.text === "即时提交");
 await richPage.close();
 
 // ═══ 9. 无未捕获错误 ═══

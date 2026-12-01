@@ -893,7 +893,9 @@ fn app() -> Element {
         while let Some(ev) = rx.next().await {
             match ev {
                 AppEvent::Runtime(event) => {
-                    let was_submit = matches!(event, Event::Submit);
+                    // Phase C：SubmitWith 与 Submit 同属"提交"——交接后的延迟清空同样适用
+                    //（否则 taino 提交后编辑器永不清空：CI 实录 4d/5a 双红）。
+                    let was_submit = matches!(event, Event::Submit | Event::SubmitWith(_));
                     let was_edit = matches!(event, Event::Edit { .. });
                     // 落盘回执（任务 02）：ok = Some(bool) 时按"写结果"决定清空时机。
                     let persist_ack: Option<bool> = match &event {
