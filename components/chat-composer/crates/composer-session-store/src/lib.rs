@@ -9,8 +9,10 @@
 //! 3. 迁移纪律：**旧数据不伪造**——旧格式没有的附件元数据/引用详情不编造，
 //!    缺附件标 Missing、未解析引用保留身份。
 
-use composer_core::ids::{AttemptId, Delivery, GenerationId, MessageId, ScopeId, TurnId};
-use composer_core::state::{ScopeState, Snapshot, Status};
+use composer_core::ids::{
+    AttemptId, Delivery, DeliveryResult, GenerationId, MessageId, Receipt, ScopeId, Status, TurnId,
+};
+use composer_core::state::{ScopeState, Snapshot};
 use composer_session_format::content::{
     PersistedAssetAvailabilityV1, PersistedAssetV1, PersistedBlockV1, PersistedComposerContentV1,
     PersistedDocumentV1, PersistedInlineV1, PersistedReferenceV1,
@@ -177,7 +179,7 @@ fn delivery_result_to_persisted(
     result: &composer_core::ids::DeliveryResult,
 ) -> Result<PersistedDeliveryResultV1, MappingError> {
     Ok(match result {
-        composer_core::ids::DeliveryResult::Accepted { receipt } => {
+        DeliveryResult::Accepted { receipt } => {
             PersistedDeliveryResultV1::Accepted {
                 receipt: PersistedReceiptV1 {
                     message_id: receipt.id.as_str().to_string(),
@@ -186,12 +188,12 @@ fn delivery_result_to_persisted(
                 },
             }
         }
-        composer_core::ids::DeliveryResult::Rejected { reason } => {
+        DeliveryResult::Rejected { reason } => {
             PersistedDeliveryResultV1::Rejected {
                 reason: reason.clone(),
             }
         }
-        composer_core::ids::DeliveryResult::Uncertain { reason } => {
+        DeliveryResult::Uncertain { reason } => {
             PersistedDeliveryResultV1::Uncertain {
                 reason: reason.clone(),
             }
@@ -244,8 +246,8 @@ pub fn persisted_to_domain(persisted: &PersistedScopeV1) -> Result<ScopeState, M
     for entry in &persisted.pending_receipts {
         let result = match &entry.result {
             PersistedDeliveryResultV1::Accepted { receipt } => {
-                composer_core::ids::DeliveryResult::Accepted {
-                    receipt: composer_core::ids::Receipt {
+                DeliveryResult::Accepted {
+                    receipt: Receipt {
                         id: MessageId::new(receipt.message_id.clone()),
                         scope: ScopeId::new(receipt.scope_id.clone()),
                         turn: TurnId::new(receipt.turn_id.clone()),
@@ -253,12 +255,12 @@ pub fn persisted_to_domain(persisted: &PersistedScopeV1) -> Result<ScopeState, M
                 }
             }
             PersistedDeliveryResultV1::Rejected { reason } => {
-                composer_core::ids::DeliveryResult::Rejected {
+                DeliveryResult::Rejected {
                     reason: reason.clone(),
                 }
             }
             PersistedDeliveryResultV1::Uncertain { reason } => {
-                composer_core::ids::DeliveryResult::Uncertain {
+                DeliveryResult::Uncertain {
                     reason: reason.clone(),
                 }
             }
@@ -415,7 +417,7 @@ mod tests {
             .settle(
                 &MessageId::new("m1"),
                 Some(&AttemptId::new("at1")),
-                composer_core::ids::DeliveryResult::Rejected {
+                DeliveryResult::Rejected {
                     reason: "拒绝".into(),
                 },
             )
