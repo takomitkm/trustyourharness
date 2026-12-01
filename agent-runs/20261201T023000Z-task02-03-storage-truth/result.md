@@ -70,6 +70,11 @@
    修法：`persist` 改返回 `PersistOutcome::{Immediate(ok), Deferred}`；
    Deferred 时 Host **不注入**回执，由宿主经事件通道回灌真实 `Persisted{ok}`。
    补 2 个 Deferred 语义回归测试（回灌前不派发 / 回灌失败不派发 / 回灌成功恰好一次）。
+5. **Deferred 改造引出的第二处时序洞（CI 抓回）**：改成 Deferred 后 E2E 超时——
+   `events_slot`（协程句柄）在 `use_coroutine` **首次 poll 后**才回填，而启动阶段的
+   第一次 dispatch 发生在回填之前 ⇒ persist 时取句柄拿到 None ⇒ **回灌永久丢失**
+   （admitting 卡死 → 后续 Submit 全被拒）。修法：句柄改在**异步任务内部**取，
+   并有限次短等待兜底。
 
 ## 已知问题 / 边界
 
