@@ -122,6 +122,7 @@
 
 - 任务 07（Bridge V2 Phase C：taino Web 接结构化内容）未开始
 - 任务 04 剩余：隔离目录无旧产物验证（CI 统一入口已做，commit e5df37d）
-- 任务 06 剩余：真实旧快照迁移演练（当前为合成 fixture）
+- 任务 06 的真实旧快照演练与原子写路径已由后续 Run 补齐：
+  `agent-runs/20261201T031252Z-task06-legacy-migration/`
 - 任务 08 只交设计（`docs/architecture/run-rollback-design.md`），回滚能力未实现
 - 真实 OS IME 矩阵仍为人工面

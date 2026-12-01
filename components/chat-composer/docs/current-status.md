@@ -29,6 +29,7 @@
 | **Desktop（Dioxus Native）** | **冒烟级**——能启动、能渲染；非权威功能验证面 | docs/testing/desktop-webview.md |
 | **真实 OS 输入法** | **人工矩阵**，自动化只覆盖合成组合事件 | docs/testing/browser-ime.md |
 | **Bridge V2（四层模型）** | **类型已定义 + 单元测试过，未接运行链** | docs/architecture/composer-four-layer-model.md |
+| **旧格式迁移（Bridge V2 Phase B）** | 库级可用，**未接运行链**（不切换默认读写路径） | `cargo test -p composer-session-store`（真实旧快照 fixture + 原子写 / 中断重试 / 损坏不覆盖） |
 | **会话存储 HSF** | **设计稿，未排期** | docs/notes/session-storage-design.md + hsf-spec-1.0-draft-full.md |
 
 ## 怎么跑（当前 checkout）

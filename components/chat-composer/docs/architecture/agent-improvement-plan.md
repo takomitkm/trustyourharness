@@ -38,7 +38,7 @@
 | 03 | ✅ 完成（2026-12-01）：BridgeCore `with_persist_revision` + WASM 构造带 revision + React `loadRecord`/`cas` 等事务 complete + "重载后再写"E2E（queued 语义修正）；顺带修 wasm-bindgen 版本（0.2.100→0.2.130）与 workflow 相对路径 | GHA 46564547402 success（demo2-wasm 14/14）；commit fae4dcb/b37972b/c971997 |
 | 04 | 🔶 部分（2026-12-01）：新增 `verify.sh` 统一入口（自解析 BASE / 阶段化失败退出 / quick 模式 / 阶段标识）；老硬编码路径 build-e2e.sh 退役为包装；CI 已改用同一入口（`verify.sh test` / `verify.sh build`，commit e5df37d）+ 补 wasm guest 构建 + 三套 E2E；**未做**：隔离目录无旧产物验证 | `components/chat-composer/verify.sh`、`.github/workflows/composer.yml` |
 | 05 | ✅ 完成（2026-12-01）：新增唯一状态页 `docs/current-status.md`（能力矩阵按验证方式写 + 已知限制单列）；根 README 与 Composer README 改为"当前 vs 历史"分离 | commit 4cc3317 |
-| 06 | 🔶 核心完成（2026-12-01）：`composer-session-store`（Domain↔Persistence 映射 + Legacy 迁移，不伪造缺失元数据）+ 信封先判别头 + V2 Mapper（回执身份校验）+ 手写 Golden fixture（6 测试）；未做：真实旧快照迁移演练、V2 接入运行链 | GHA 46569264276 success |
+| 06 | ✅ 完成（2026-12-01）：`composer-session-store`（Domain↔Persistence 显式映射 + Legacy 迁移，不伪造缺失元数据）+ 信封先判别头 + V2 Mapper（回执身份校验）+ 手写 Golden fixture；**真实旧快照演练**（旧 build `813038a` 实际产出、脱敏；GHA 46592099896 取件）+ 迁移写路径（写前验证 / 旧字节只读 / temp+rename 原子 / 中断重试 / 损坏不覆盖）；**未接运行链**（任务 07 才接） | GHA 46569264276 + 46593591899 success；Run 台账 `agent-runs/20261201T031252Z-task06-legacy-migration/` |
 | 07 | 待执行（依赖 06 的 mapper 接进 taino 主线） | — |
 | 08 | ✅ 设计交付（2026-12-01）：`docs/architecture/run-rollback-design.md`——就地变更+基线快照为默认路径、三方合并处理同行冲突、三条可自动化验收用例；**未实现**（按要求只交设计） | 同上文件 |
 

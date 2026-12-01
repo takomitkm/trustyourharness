@@ -1,0 +1,22 @@
+{
+  "id": "20261201T031252Z",
+  "title": "任务 06：Bridge V2 Phase B — 旧数据可迁移（映射 + 真实旧快照演练 + 原子迁移写路径）",
+  "created_at_utc": "2026-12-01T03:12:52Z",
+  "agent": "ZCode",
+  "model": "new-provider/group/group",
+  "tools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Bash"
+  ],
+  "related_commits": [
+    "be7ac88",
+    "f489e20",
+    "7176283",
+    "881d8ba",
+    "e9813ec"
+  ],
+  "task_status": "completed",
+  "notes": "session-store crate（显式映射 + Legacy 迁移不伪造 + 信封头先行版本闸门）；V2 mapper（回执身份校验）；迁移写路径（写前验证 + 旧字节只读 + temp+rename 原子 + 重试幂等）；真实旧快照 fixture 由旧 build 813038a 实际产出（GHA 46592099896）并脱敏。测试：GHA 46569264276 / 46593591899 success。偏差：工作提交推送于 Run 目录建立之前，提交信息未带 (Run 20261201T031252Z)——已推送历史未改写，关联靠本 metadata 回查。未接运行链（任务 07）。"
+}
