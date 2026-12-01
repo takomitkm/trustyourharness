@@ -165,20 +165,59 @@ check("6d 写失败页零未捕获错误", failErrors.length === 0, JSON.stringi
 await failPage.close();
 
 // ═══ 7. 两标签页同 scope 并发写：后写者冲突、不覆盖、不派发 ═══
-// 两个页面在同一 origin ⇒ 同一 IndexedDB。两者启动时读到同一 revision（空库=0）；
-// A 先写并推进 revision；B 的写 CAS 起点仍是它启动时读到的 0 ⇒ 必冲突 ⇒
-// 不覆盖 A、不派发（FM14 暂停）。
+// 编辑器挂载本身会触发一次落盘（document-changed），所以编排必须确定：
+// 先开 B（写 rev1）→ 再开 A（读 rev1、写 rev2）→ A 提交（rev3，accepted）
+// → B 提交（它的账本停在 rev1，与库中 rev3 冲突）⇒ 暂停、不覆盖、不派发。
 const raceScope = `idb-race-${Date.now()}`;
-const pageA = await context.newPage();
 const pageB = await context.newPage();
+const pageA = await context.newPage();
 const raceErrors = [];
-for (const p of [pageA, pageB]) {
-  p.on("pageerror", (e) => raceErrors.push(String(e).slice(0, 200)));
-  await p.goto(`${server.url}?editor=taino&scope=${raceScope}`);
-  await p.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
-  await p.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+async function openRacePage(target) {
+  target.on("pageerror", (e) => raceErrors.push(String(e).slice(0, 200)));
+  await target.goto(`${server.url}?editor=taino&scope=${raceScope}`);
+  await target.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+  await target.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
 }
-// A 提交
+await openRacePage(pageB);
+// B 的挂载落盘完成（确定性等待：库中 revision 到 1）。
+await pageB.waitForFunction(async (scope) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return false;
+  const rev = await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope);
+    req.onsuccess = () => {
+      const rec = req.result;
+      resolve(typeof rec === "object" && rec ? (rec.revision ?? 0) : 0);
+    };
+    req.onerror = () => resolve(0);
+  });
+  return rev >= 1;
+}, raceScope, { timeout: 15000, polling: 100 });
+await openRacePage(pageA);
+await pageA.waitForFunction(async (scope) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return false;
+  const rev = await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope);
+    req.onsuccess = () => {
+      const rec = req.result;
+      resolve(typeof rec === "object" && rec ? (rec.revision ?? 0) : 0);
+    };
+    req.onerror = () => resolve(0);
+  });
+  return rev >= 2;
+}, raceScope, { timeout: 15000, polling: 100 });
+// A 提交（它的账本 = rev2，与库一致）。
 await pageA.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
 await pageA.keyboard.type("标签A的提交");
 await pageA.keyboard.press("Enter");
@@ -187,7 +226,7 @@ await pageA.waitForFunction(
   undefined,
   { timeout: 15000 },
 );
-// B 提交（起点 revision 已过期）
+// B 提交（账本停在 rev1，库已 rev3 → 冲突）。
 await pageB.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
 await pageB.keyboard.type("标签B的提交");
 await pageB.keyboard.press("Enter");
