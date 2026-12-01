@@ -149,6 +149,11 @@ fn collect_block_nodes(schema: &Schema, block: &BlockNode, out: &mut Vec<Node>) 
 fn inline_node(schema: &Schema, inline: &InlineNode) -> Result<Option<Node>, String> {
     match inline {
         InlineNode::Text { text, marks, .. } => {
+            // 空文本节点不进编辑器：零宽 text node 让段落塌成 0 高度（Playwright
+            // 视为 hidden；2026-12-01 CI 实录：第二标签页恢复空草稿后编辑器不可见）。
+            if text.is_empty() && marks.is_empty() {
+                return Ok(None);
+            }
             let mut applied = Vec::new();
             for mark in marks {
                 let name = mark_name_from_domain(*mark);
@@ -305,6 +310,26 @@ mod tests {
         assert_eq!(nodes[0].child_count(), 0);
         let fragment = Fragment::from_nodes(nodes);
         assert_eq!(fragment.child_count(), 1);
+    }
+
+    #[test]
+    fn empty_text_inlines_are_skipped_not_zero_width_nodes() {
+        // 空草稿恢复不能造出零宽 text node（<p></p> 无内容 → 0 高度 → 元素不可见）。
+        let schema = test_schema();
+        let document = ComposerDocument {
+            version: 1,
+            blocks: vec![BlockNode::Paragraph {
+                id: DocumentNodeId::new("n0"),
+                children: vec![InlineNode::Text {
+                    id: DocumentNodeId::new("n0:t0"),
+                    text: String::new(),
+                    marks: Vec::new(),
+                }],
+            }],
+        };
+        let nodes = nodes_from_document(&schema, &document).unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].child_count(), 0, "空文本不生成节点");
     }
 
     #[test]
