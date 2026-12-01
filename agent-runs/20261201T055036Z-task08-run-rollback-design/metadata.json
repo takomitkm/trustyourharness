@@ -1,0 +1,18 @@
+{
+  "id": "20261201T055036Z",
+  "title": "任务 08：单工作区 Run 回滚设计（只设计，不实现）",
+  "created_at_utc": "2026-12-01T05:50:36Z",
+  "agent": "ZCode",
+  "model": "new-provider/group/group",
+  "tools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Bash"
+  ],
+  "related_commits": [
+    "7f743ea"
+  ],
+  "task_status": "completed",
+  "notes": "设计交付 components/chat-composer/docs/architecture/run-rollback-design.md：就地变更+Run 基线快照为默认路径、git merge-file 三方合并处理同行冲突、三条可自动化验收用例 + 未跟踪文件清单不变负面断言；明确首轮不承诺未跟踪/二进制/删除重命名/外部副作用，禁止 reset --hard。未实现 run-baseline CLI。偏差：工作提交 7f743ea 推送于 Run 目录建立之前，提交信息未带 (Run 20261201T055036Z)——已推送历史未改写，关联靠本 metadata 回查。"
+}

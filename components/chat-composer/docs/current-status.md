@@ -22,7 +22,7 @@
 | **Web taino 主线**（`?editor=taino`） | 可用 | app-web/verify/taino-e2e.mjs（浏览器 E2E，校机 msedge + CI chromium） |
 | **Lexical fallback**（island） | 可用，定位为 fallback | app-web/verify/island-e2e.mjs |
 | **候选菜单 / 附件** | 可用 | taino-menu-e2e.mjs / taino-attach-e2e.mjs |
-| **IndexedDB 持久化** | 可用（**事务级 CAS**：记录带存储 revision，写成功只认事务 complete） | taino-idb-e2e.mjs（含"记录带 revision"判据） |
+| **IndexedDB 持久化** | 可用（**事务级 CAS**：记录带存储 revision，写成功只认事务 complete；同 scope 两标签页冲突→暂停、不覆盖、不派发） | taino-idb-e2e.mjs（记录形状 / CAS / 两标签页冲突 / 旧格式兼容判据） |
 | **不可靠网络语义** | 可用（丢 ack→uncertain、迟到结果不降级） | taino-network-e2e.mjs |
 | **原生插件** | 可用（命令 + UI 槽贡献） | taino-plugins-e2e.mjs |
 | **React 参考宿主** | 可用（对照实现，非第二条产品线） | app-react/verify/demo2-wasm.mjs（React workflow） |

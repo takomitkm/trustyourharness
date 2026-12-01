@@ -34,9 +34,9 @@
 | 任务 | 状态 | 证据 |
 |---|---|---|
 | 01 | ✅ 已完成（2026-12-01） | 修复 `composer-runtime` dirty 分支只发 Persist；4 回归用例 red-green 闭环；GHA run 46550729990 success；Run 台账 `agent-runs/20261201T004300Z-task01-dispatch-gate/` |
-| 02 | 🔶 近完成（2026-12-01）：IDB 事务级 CAS（记录带 revision / 只认事务 complete）+ revision 恢复 + 异步 Persisted 回灌（Deferred）；**编辑器只在落盘确认后清空**（文本比对保护新输入，`?persist=fail` 夹具验证失败路径）；**未做**：两标签页并发冲突（需要多 context E2E） | GHA 46583648886 success（IDB E2E 11/11，含 4 条 persist-fail 判据）；台账同下 |
+| 02 | ✅ 完成（2026-12-01）：IDB 事务级 CAS（记录带 `{revision, state}`，写成功只认事务 complete）+ revision 恢复 + 异步 `Persisted` 回灌（Deferred）；编辑器只在落盘确认后清空（文本比对保护新输入，`?persist=fail` 夹具验证失败路径）；两标签页同 scope 并发 E2E（确定性编排：后写者 CAS 冲突→暂停、不覆盖、不派发）；旧格式裸字符串记录可恢复并升级为带 revision 记录；E2E 就绪条件补 admitting 窗口等待（真实异步落盘下 FM07 只读窗内 Edit/Submit 被运行时丢弃） | GHA 46587367002（两标签页）、46588186993（旧格式判据绿；同 run 的 island 步骤暴露 admitting 竞态）、46589573566（修后全绿，七套 E2E 全过）；台账 agent-runs/20261201T023000Z-task02-03-storage-truth/ |
 | 03 | ✅ 完成（2026-12-01）：BridgeCore `with_persist_revision` + WASM 构造带 revision + React `loadRecord`/`cas` 等事务 complete + "重载后再写"E2E（queued 语义修正）；顺带修 wasm-bindgen 版本（0.2.100→0.2.130）与 workflow 相对路径 | GHA 46564547402 success（demo2-wasm 14/14）；commit fae4dcb/b37972b/c971997 |
-| 04 | 🔶 部分（2026-12-01）：新增 `verify.sh` 统一入口（自解析 BASE / 阶段化失败退出 / quick 模式 / 阶段标识）；老硬编码路径 build-e2e.sh 退役为包装；CI 补 wasm guest 构建 + 三套 E2E；**未做**：CI 未改用 verify.sh 单一入口、隔离目录无旧产物验证 | `components/chat-composer/verify.sh`、`.github/workflows/composer.yml` |
+| 04 | 🔶 部分（2026-12-01）：新增 `verify.sh` 统一入口（自解析 BASE / 阶段化失败退出 / quick 模式 / 阶段标识）；老硬编码路径 build-e2e.sh 退役为包装；CI 已改用同一入口（`verify.sh test` / `verify.sh build`，commit e5df37d）+ 补 wasm guest 构建 + 三套 E2E；**未做**：隔离目录无旧产物验证 | `components/chat-composer/verify.sh`、`.github/workflows/composer.yml` |
 | 05 | ✅ 完成（2026-12-01）：新增唯一状态页 `docs/current-status.md`（能力矩阵按验证方式写 + 已知限制单列）；根 README 与 Composer README 改为"当前 vs 历史"分离 | commit 4cc3317 |
 | 06 | 🔶 核心完成（2026-12-01）：`composer-session-store`（Domain↔Persistence 映射 + Legacy 迁移，不伪造缺失元数据）+ 信封先判别头 + V2 Mapper（回执身份校验）+ 手写 Golden fixture（6 测试）；未做：真实旧快照迁移演练、V2 接入运行链 | GHA 46569264276 success |
 | 07 | 待执行（依赖 06 的 mapper 接进 taino 主线） | — |

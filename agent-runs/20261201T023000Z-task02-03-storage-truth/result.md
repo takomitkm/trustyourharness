@@ -2,7 +2,7 @@
 
 ## 做了什么
 
-### 任务 02 · Dioxus Web：事务级 CAS 与可见恢复（核心完成）
+### 任务 02 · Dioxus Web：事务级 CAS 与可见恢复（完成）
 
 - **存储记录形状**：`{ revision, state }`（旧格式裸字符串仍可读，向后兼容）
 - **写路径**：一个 `readwrite` 事务内 compare + put，**只在事务 `complete` 后**回 true；
@@ -48,6 +48,11 @@
 
 - composer workflow **46557841091 / 46560194620 success**（七套 E2E 全跑）
 - IDB E2E 7/7 绿（新增"记录带存储 revision"判据）
+- 两标签页冲突 E2E **46587367002 success**（确定性编排：先开 B → 开 A → A 提交 → B 提交 ⇒
+  B CAS 冲突暂停、库中仍为 A 内容、B 无 accepted、零页面错误）
+- 旧格式裸字符串记录 E2E **46588186993**（IDB 步骤判据全绿；同 run 的 island 步骤因
+  admitting 竞态失败，见发现 7）
+- admitting 窗口修正后 **46589573566 success**（七套 E2E 全过，taino/island/attach/menu/idb/network/plugins）
 - React workflow **46564547402 success**（14/14）：wasm-bindgen 版本对齐
   （0.2.100→0.2.130，CLI 必须匹配 crate 版本）、workflow 相对路径错一层
   （`../../crates`→`../crates`）两处修复后转绿；新判据
@@ -91,17 +96,32 @@
 - **E2E 就绪条件修正**：异步落盘后"submissions 数量达到 N"不再蕴含"已派发"——
   attach case4 / menu case6 / attach case5 三处就绪条件从"等数量"改为"等 accepted 状态"。
   这是"测试的就绪条件必须盯被测行为"的又一实例。
+- **两标签页 E2E 的确定性编排**：编辑器**挂载本身**会触发一次落盘（document-changed），
+  所以"先开 A 再开 B"会让 B 读到的 revision 已含 A 的挂载写，冲突被推迟/掩盖。
+  编排改为：先开 B（库 rev=1）→ 开 A（rev=2）→ A 提交（rev=3，accepted）→
+  B 提交（B 的账本停在 rev=1）⇒ B CAS 冲突暂停、不覆盖、不派发。
+- **旧格式兼容**（E2E case 8）：库中存放裸 `ScopeState` 字符串（无 revision）→ 页面恢复出
+  已接纳 outbox；挂载写完成后记录升级为 `{revision ≥ 1, state}`（legacy 记录按 revision 0 计）。
+- **admitting 窗口成为真实约束**：落盘真异步后，Submit 到 `Persisted` 确认之间
+  `admitting=true`（FM07 只读），窗口内 `Edit`/`Submit` 按设计被运行时丢弃。
+  E2E 若只等"数量=N"就继续打字，字进了编辑器但草稿没进 Runtime，下一次 Enter 被空草稿拒绝
+  （症状：等数量超时、无页面错误）。修法：E2E 在继续输入前等 `runtime.admitting === false`
+  （island case6 / taino case6 两处）。
 6. **事件循环句柄槽从未被回填（第三处，也是最隐蔽的）**：`events_slot_hook` 声明后
    从未使用 → `Rc<RefCell<Option<Coroutine>>>` 恒为 `None` ⇒ `schedule_timeout`
    与 persist 回灌**双双静默失效**（超时从未真正触发过，只是恰好没有判据依赖它）。
    诊断证据（taino-e2e 全量 console）：`persist ack lost: event loop handle never
    became available` + `admitting=true` 永久卡住。修法：`use_effect` 回填句柄；
    `wait_for_coroutine` 用微任务让出（E3c 实录：spawn_local 下 setTimeout Promise 不触发）。
+7. **E2E 输入落在 admitting 窗口内（第四处，CI 抓回）**：run 46588186993 的 island E2E
+   在"第三条"处超时——island/taino 都只等 `submissions.length === 2`（交接时即成立），
+   接着 `insertText`+Enter 时落盘确认尚未回来，`Edit` 被丢、`Submit` 被空草稿拒绝。
+   这是"数量不是派发行为"的同一纪律在输入侧的补课；修法见上（run 46589573566 全绿）。
 
 ## 已知问题 / 边界
 
-- 任务 02 的"两标签页冲突"与"写失败时编辑器清空时机"**未做**：
-  前者需要多 context E2E，后者要改"清空"触发条件（当前按交接成功清空，
-  写失败时交接已发生 → 编辑器已清空，不符 02 完成标准第 4 条）
-- 任务 08（Run 回滚设计）未做
+- 任务 07（Bridge V2 Phase C：taino Web 接结构化内容）未开始
+- 任务 04 剩余：隔离目录无旧产物验证（CI 统一入口已做，commit e5df37d）
+- 任务 06 剩余：真实旧快照迁移演练（当前为合成 fixture）
+- 任务 08 只交设计（`docs/architecture/run-rollback-design.md`），回滚能力未实现
 - 真实 OS IME 矩阵仍为人工面
