@@ -1,0 +1,151 @@
+{
+  "_comment": "V2 Golden Fixture —— 独立手写的期望 JSON（不是由 Rust 类型生成后拷贝的）。用途：钉死跨端协议形状；同一套类型自我序列化再反序列化**不算**协议证明（规格 §10.3）。改动 V2 DTO 形状时必须同步改这里并让测试红。",
+  "_scope": "composer-bridge-protocol v2 —— snapshot / event / effect / outcome 的 JSON 形状",
+  "snapshot_dto_v2": {
+    "protocol_version": 2,
+    "revision": 7,
+    "runtime": {
+      "admitting": true,
+      "paused": false,
+      "closed": false,
+      "busy_mode": "queue",
+      "pending_receipt_count": 0
+    },
+    "scope": {
+      "scope_id": "demo/main",
+      "draft": {
+        "generation_id": "gen-1",
+        "revision": 2,
+        "content": {
+          "document": {
+            "version": 1,
+            "blocks": [
+              {
+                "type": "paragraph",
+                "node_id": "n0",
+                "children": [
+                  {
+                    "type": "text",
+                    "node_id": "n0:t0",
+                    "text": "你好 Bridge",
+                    "marks": []
+                  }
+                ]
+              }
+            ]
+          },
+          "assets": [
+            {
+              "id": "asset-001",
+              "name": "diagram.png",
+              "media_type": "image/png",
+              "size_bytes": 12345,
+              "alt": null,
+              "send_as_file": false,
+              "availability": "available"
+            }
+          ],
+          "references": [
+            {
+              "id": "ref-001",
+              "kind": "code-comment",
+              "label": "main.rs:L20",
+              "value": { "path": "src/main.rs", "line": 20 }
+            }
+          ]
+        }
+      },
+      "submissions": [
+        {
+          "message_id": "m1",
+          "content": {
+            "document": {
+              "version": 1,
+              "blocks": [
+                {
+                  "type": "paragraph",
+                  "node_id": "n0",
+                  "children": [
+                    {
+                      "type": "text",
+                      "node_id": "n0:t0",
+                      "text": "你好 Bridge",
+                      "marks": []
+                    }
+                  ]
+                }
+              ]
+            },
+            "assets": [],
+            "references": []
+          },
+          "status": "accepted",
+          "delivery": "start",
+          "attempt_id": "a1",
+          "attempts": 1,
+          "created_at_ms": 100,
+          "reason": null,
+          "receipt": {
+            "message_id": "m1",
+            "scope_id": "demo/main",
+            "turn_id": "turn-1"
+          }
+        }
+      ],
+      "active_turn_id": "turn-1",
+      "finished_turn_ids": []
+    }
+  },
+  "event_dto_v2_edit": {
+    "type": "edit",
+    "base_draft": { "generation_id": "gen-1", "revision": 2 },
+    "content": {
+      "document": { "version": 1, "blocks": [] },
+      "assets": [],
+      "references": []
+    }
+  },
+  "event_dto_v2_submit": {
+    "type": "submit",
+    "base_draft": { "generation_id": "gen-1", "revision": 2 },
+    "content": {
+      "document": { "version": 1, "blocks": [] },
+      "assets": [],
+      "references": []
+    }
+  },
+  "effect_dto_v2_persist": {
+    "type": "persist",
+    "expected_revision": 41,
+    "next_revision": 42,
+    "payload_format": "application/vnd.harness.composer-scope+json;version=1",
+    "payload": "{\"format\":\"composer-scope\",\"format_version\":1}"
+  },
+  "effect_dto_v2_deliver": {
+    "type": "deliver",
+    "message_id": "m1",
+    "attempt_id": "a1",
+    "delivery": "start",
+    "turn_id": null,
+    "content": {
+      "document": { "version": 1, "blocks": [] },
+      "assets": [],
+      "references": []
+    }
+  },
+  "outcome_dto_v2_delivered": {
+    "type": "delivered",
+    "result": {
+      "status": "accepted",
+      "receipt": {
+        "message_id": "m1",
+        "scope_id": "demo/main",
+        "turn_id": "turn-1"
+      }
+    }
+  },
+  "outcome_dto_v2_persisted": {
+    "type": "persisted",
+    "ok": true
+  }
+}
