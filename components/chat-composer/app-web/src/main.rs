@@ -278,7 +278,7 @@ extern "C" {
 ///（重建 EditorState 会让选区失联——E1 实录）；island 走 JS controller。
 #[cfg(target_arch = "wasm32")]
 fn clear_editor(
-    taino_editor: &Signal<EditorState>,
+    mut taino_editor: Signal<EditorState>,
     taino_mode: bool,
 ) {
     if taino_mode {
@@ -931,7 +931,7 @@ fn app() -> Element {
                                     submitted.clone()
                                 };
                                 if editor_text == submitted {
-                                    clear_editor(&taino_editor_loop, taino_mode);
+                                    clear_editor(taino_editor_loop, taino_mode);
                                 }
                             }
                             // ok=false：不清空（失败可见）；pending 丢弃，重试会重新登记。
