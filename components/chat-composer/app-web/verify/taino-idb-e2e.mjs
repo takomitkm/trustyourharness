@@ -381,6 +381,39 @@ check("7e 并发页零未捕获错误", raceErrors.length === 0, JSON.stringify(
 await pageA.close();
 await pageB.close();
 
+// ═══ 10. 旧保存确认不清除新草稿（?persist=slow：回执延迟 1200ms）═══
+// 提交后 admitting 窗口内继续输入（编辑器本地接受；Edit 按 FM07 被运行时拒绝），
+// 迟到的 Persisted 确认不得清掉这段新输入——清空必须做"编辑器当前文本 == 提交文本"比对。
+const slowScope = `idb-slow-${Date.now()}`;
+const slowPage = await context.newPage();
+const slowErrors = [];
+slowPage.on("pageerror", (e) => slowErrors.push(String(e).slice(0, 200)));
+await slowPage.goto(`${server.url}?editor=taino&scope=${slowScope}&persist=slow`);
+await slowPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await slowPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await slowPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await slowPage.keyboard.type("旧确认A");
+await slowPage.keyboard.press("Enter");
+// 回执未到 → admitting 窗口；此时继续输入新草稿。
+await slowPage.waitForFunction(
+  () => window.__composerView()?.runtime?.admitting === true,
+  undefined,
+  { timeout: 5000 },
+).catch(() => {});
+await slowPage.keyboard.type("新草稿B");
+await slowPage.waitForFunction(
+  () => window.__composerView()?.state?.submissions?.[0]?.status === "accepted",
+  undefined,
+  { timeout: 15000 },
+);
+const slowEditorText = await slowPage.evaluate(() => document.querySelector('[contenteditable="true"]')?.textContent ?? "");
+const slowView = await slowPage.evaluate(() => window.__composerView());
+check("10a 旧确认不清除新草稿", slowEditorText.includes("新草稿B"), JSON.stringify(slowEditorText.slice(0, 80)));
+check("10b 提交文本仍是按键当刻内容", slowView?.state?.submissions?.[0]?.snapshot?.text === "旧确认A",
+  JSON.stringify(slowView?.state?.submissions?.[0]?.snapshot?.text));
+check("10c 慢回执页零未捕获错误", slowErrors.length === 0, JSON.stringify(slowErrors));
+await slowPage.close();
+
 check("5a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
 
 const failed = results.filter((item) => !item.pass);

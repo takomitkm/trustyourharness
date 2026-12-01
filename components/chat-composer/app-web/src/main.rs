@@ -383,6 +383,8 @@ struct LoopbackExecutor {
     persist_fail: bool,
     /// 未知持久化版本：阻断一切写入（绝不覆盖旧字节）。
     persist_blocked: bool,
+    /// 受控慢回执（?persist=slow）：写照常，Persisted 回灌前等这么久。
+    persist_delay_ms: u64,
     /// 本标签启动时读到的记录 revision（CAS 起点；跨标签冲突据此判定）。
     restored_revision: u64,
 }
@@ -417,7 +419,12 @@ impl EffectExecutor for LoopbackExecutor {
             // 2026-12-01 CI 实录：改成 Deferred 后 E2E 超时，根因即此。
             let events_slot = self.events_slot.clone();
             let acked_high_water = self.acked_high_water.clone();
+            let persist_delay_ms = self.persist_delay_ms;
             wasm_bindgen_futures::spawn_local(async move {
+                // ?persist=slow：写结果照常，但回执晚到——模拟"旧确认迟到"窗口。
+                if persist_delay_ms > 0 {
+                    js_sleep(persist_delay_ms).await;
+                }
                 let ok = match done {
                     Some(done) => done.await.unwrap_or(false),
                     None => false,
@@ -674,18 +681,22 @@ fn app() -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     let delivery_scenario: String = "accept".into();
 
-    // 任务 02 受控夹具：?persist=fail → 落盘直接失败（验证"写失败不清空编辑器"）。
+    // 任务 02/07 受控夹具：
+    //   ?persist=fail → 落盘直接失败（"写失败不清空编辑器"）；
+    //   ?persist=slow → 写成功但回执延迟 1200ms（"旧保存确认不清除新草稿"）。
     #[cfg(target_arch = "wasm32")]
-    let persist_fail: bool = web_sys::window()
+    let persist_param: String = web_sys::window()
         .and_then(|window| window.location().search().ok())
         .and_then(|search| {
             url::form_urlencoded::parse(search.trim_start_matches('?').as_bytes())
                 .find(|(k, _)| k == "persist")
-                .map(|(_, v)| v == "fail")
+                .map(|(_, v)| v.to_string())
         })
-        .unwrap_or(false);
+        .unwrap_or_default();
     #[cfg(not(target_arch = "wasm32"))]
-    let persist_fail = false;
+    let persist_param: String = String::new();
+    let persist_fail = persist_param == "fail";
+    let persist_delay_ms: u64 = if persist_param == "slow" { 1200 } else { 0 };
 
     // 编辑器模式：?editor=taino 走 Pure Rust Editor（E1，D014）。
     #[cfg(target_arch = "wasm32")]
@@ -867,6 +878,7 @@ fn app() -> Element {
                 acked_high_water: acked_high_water_loop.clone(),
                 persist_fail,
                 persist_blocked,
+                persist_delay_ms,
                 restored_revision,
             },
             PlatformClock,
