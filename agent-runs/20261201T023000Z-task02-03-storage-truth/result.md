@@ -53,7 +53,7 @@
   （`../../crates`→`../crates`）两处修复后转绿；新判据
   "重载后可继续提交（未冲突）"+"重载后的提交在轮次结束后到达宿主" 逐条 ✔
 
-### 过程中的三处真发现
+### 过程中的四处真发现
 
 1. **IDB CAS 的 expected 不能由调用方传**——同一批里连续两次 persist 会用同一个
    expected，第二次必冲突。改为写循环自己维护 revision（串行 ⇒ 串行递增）。
@@ -62,6 +62,14 @@
 3. **"重载后可继续提交"的正确判据是 queued 而非 accepted**——恢复的台账里
    active_turn 仍活跃 ⇒ 新提交按 FM11 排队是**正常业务语义**；任务 03 的验收点是
    "不因 CAS 冲突失败"（冲突会落 paused/uncertain），不是"立即派发"。
+4. **任务 01 的闸门在真实异步宿主上曾被绕过（最重要的一处）**——
+   `EffectExecutor::persist` 返回同步 bool，Host 用它**立即**注入
+   `Persisted{ok:true}`；而 app-web 的 executor 因为"同步 trait 不能 await"
+   **永远返回 true** ⇒ Web 侧实际是"投递发生在 IndexedDB 事务完成之前"，
+   写失败也无从得知。任务 01 的测试用同步假 executor，正好绕过这个洞。
+   修法：`persist` 改返回 `PersistOutcome::{Immediate(ok), Deferred}`；
+   Deferred 时 Host **不注入**回执，由宿主经事件通道回灌真实 `Persisted{ok}`。
+   补 2 个 Deferred 语义回归测试（回灌前不派发 / 回灌失败不派发 / 回灌成功恰好一次）。
 
 ## 已知问题 / 边界
 
