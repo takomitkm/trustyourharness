@@ -323,7 +323,7 @@ async function openRacePage(target) {
   await target.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
   await target.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
 }
-const waitRevision = (target, min) => target.waitForFunction(async (key) => {
+const waitRevision = (target, min) => target.waitForFunction(async ({ key, min }) => {
   const db = await new Promise((resolve) => {
     const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
@@ -340,7 +340,7 @@ const waitRevision = (target, min) => target.waitForFunction(async (key) => {
     req.onerror = () => resolve(0);
   });
   return rev >= min;
-}, raceKey, { timeout: 15000, polling: 100 });
+}, { key: raceKey, min }, { timeout: 15000, polling: 100 });
 await openRacePage(pageB);
 await waitRevision(pageB, 1);
 await openRacePage(pageA);
