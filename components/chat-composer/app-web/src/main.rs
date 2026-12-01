@@ -224,6 +224,25 @@ fn mime_from_ext(name: &str) -> String {
 }
 
 /// JS 定时器 sleep（wasm 无 std::time 睡眠；E3d 超时触发用）。
+/// 等协程句柄出现（有限次短等待）。
+///
+/// 句柄在 `use_coroutine` 首次 poll 后回填；启动阶段的第一次 dispatch 发生在
+/// 回填之前——异步回灌任务若在此刻取句柄会拿到 None，回灌永久丢失
+///（admitting 卡死 → 后续 Submit 全被拒）。2026-12-01 CI 实录。
+#[cfg(target_arch = "wasm32")]
+async fn wait_for_coroutine(
+    slot: Rc<std::cell::RefCell<Option<Coroutine<AppEvent>>>>,
+    attempts: u32,
+) -> Option<Coroutine<AppEvent>> {
+    for _ in 0..attempts {
+        if let Some(handle) = slot.borrow().clone() {
+            return Some(handle);
+        }
+        js_sleep(1).await;
+    }
+    slot.borrow().clone()
+}
+
 #[cfg(target_arch = "wasm32")]
 async fn js_sleep(ms: u64) {
     wasm_bindgen_futures::JsFuture::from(js_sys::Promise::new(&mut |resolve, _reject| {
@@ -272,12 +291,23 @@ impl EffectExecutor for LoopbackExecutor {
             let json = serde_json::to_string(state).expect("ledger serializes");
             // expected revision 由 idb 写循环自己维护（串行递增）——调用方不传。
             let done = idb::request_cas(&self.scope.clone(), &json);
-            if let Some(events) = self.events_slot.borrow().clone() {
-                wasm_bindgen_futures::spawn_local(async move {
-                    let ok = done.await.unwrap_or(false);
+            // **句柄在异步任务里取**（不在这里取）：协程句柄要等 use_coroutine 首次
+            // poll 后才回填——启动阶段第一次 dispatch 时它还是 None，在这里取会
+            // 永久丢掉回灌（admitting 卡死 → 后续 Submit 全被拒）。
+            // 2026-12-01 CI 实录：改成 Deferred 后 E2E 超时，根因即此。
+            let events_slot = self.events_slot.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let ok = done.await.unwrap_or(false);
+                // 等句柄出现（有限次短等待）：它必在协程首次 poll 后回填。
+                let events = wait_for_coroutine(events_slot, 200).await;
+                if let Some(events) = events {
                     events.send(AppEvent::Runtime(Event::Persisted { ok }));
-                });
-            }
+                } else {
+                    web_sys::console::error_1(
+                        &"persist ack lost: event loop handle never became available".into(),
+                    );
+                }
+            });
             PersistOutcome::Deferred
         }
         #[cfg(not(target_arch = "wasm32"))]
