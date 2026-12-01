@@ -1,0 +1,77 @@
+# 任务 04 验收：隔离目录（无旧产物）真跑一次 verify.sh。
+# 判据（计划 §04 验证）：
+#   1) 隔离副本里没有 app-web/vendor、没有 target/ —— 证明不复用旧 wasm；
+#   2) `verify.sh build` + 定向 E2E（taino-idb）在隔离副本里成功；
+#   3) 注入缺失输入（删掉 vendor 里的 wasm）后同一命令必须**非零退出**并指出失败阶段。
+name: verify-isolated
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-isolated
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CE_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (stable + wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: wasm-bindgen-cli 0.2.130
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Isolate (git archive, no build products)
+        run: |
+          ISO="$(mktemp -d)"
+          echo "ISO=$ISO" >> "$GITHUB_ENV"
+          git archive HEAD | tar -x -C "$ISO"
+          test ! -e "$ISO/components/chat-composer/app-web/vendor" || { echo "FAIL: vendor leaked into isolation"; exit 1; }
+          test ! -e "$ISO/components/chat-composer/target" || { echo "FAIL: target/ leaked into isolation"; exit 1; }
+          echo "isolated copy: $ISO (no vendor/, no target/)"
+
+      - name: Playwright chromium in isolated copy
+        run: |
+          cd "$ISO/components/chat-composer/app-web"
+          npm install playwright-core --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Build in isolated copy (verify.sh)
+        run: |
+          cd "$ISO/components/chat-composer"
+          bash verify.sh build
+
+      - name: Targeted browser command in isolated copy (must succeed)
+        run: |
+          cd "$ISO/components/chat-composer"
+          CE_E2E_SET=taino-idb-e2e.mjs bash verify.sh e2e
+
+      - name: Controlled failure (missing wasm) must exit non-zero with stage
+        run: |
+          cd "$ISO/components/chat-composer"
+          rm -f app-web/vendor/app_web_bg.wasm
+          set +e
+          CE_E2E_SET=taino-idb-e2e.mjs bash verify.sh e2e > "$ISO/failure.log" 2>&1
+          code=$?
+          set -e
+          tail -20 "$ISO/failure.log"
+          echo "exit code under missing input: $code"
+          test "$code" -ne 0
+          grep -q 'FATAL(stage=e2e:taino-idb-e2e.mjs)' "$ISO/failure.log"
+
+      - name: Evidence
+        if: always()
+        run: echo "isolation=$ISO; steps above show build+e2e pass in isolation and non-zero exit on missing wasm"
