@@ -1,0 +1,228 @@
+//! 任务 01 回归测试：共享 Runtime/Host 不会在写失败后派发。
+//!
+//! 失效模式清单（绑定每条用例）：
+//! 1. **EndTurn 写未提交派发**：paused=false + queued 消息 + persist() 返回 false
+//!    → `[Persist, Deliver]` 同批，Host 先执行 Deliver → 消息在落盘失败时已发出
+//! 2. **Retry 写未提交派发**：paused=false + Rejected 消息 + persist() 返回 false
+//!    → 同上，Deliver 在 Persisted(ok=false) 之前被执行
+//! 3. **EndTurn 写成功后派发一次**：persist() 返回 true → deliver 恰好一次（守卫：修复不破坏成功路径）
+//! 4. **Retry 写成功后派发一次**：同上（守卫）
+//!
+//! 红绿校准：修复前，用例 1/2 红（deliver 被调用），用例 3/4 绿；
+//! 修复后，1–4 全绿。
+//!
+//! 测试设计说明：用例 1/2 用手工构造的 ScopeState（含 active_turn / Rejected 状态），
+//! 不走 Submit 流程——因为 Submit 在 persist 失败后会置 paused=true，
+//! 使后续 EndTurn/Retry 的 pump 提前返回，掩盖"同批 Persist+Deliver"的失效模式。
+
+use composer_core::ids::{AttemptId, Delivery, DeliveryResult, MessageId, Receipt, ScopeId, Status, TurnId};
+use composer_core::state::{ScopeState, Snapshot};
+use composer_host::{ComposerHost, EffectExecutor};
+use composer_runtime::{Clock, Event, IdGen, RuntimeConfig};
+use std::cell::RefCell;
+
+// —— 测试脚手架：可配置的执行器 ——
+
+#[derive(Clone)]
+struct FailingPersistExecutor {
+    persist_ok: bool,
+    deliver_count: RefCell<u32>,
+    last_delivered: RefCell<Option<String>>,
+}
+
+impl FailingPersistExecutor {
+    fn new(persist_ok: bool) -> Self {
+        FailingPersistExecutor {
+            persist_ok,
+            deliver_count: RefCell::new(0),
+            last_delivered: RefCell::new(None),
+        }
+    }
+
+    fn deliver_count(&self) -> u32 {
+        *self.deliver_count.borrow()
+    }
+}
+
+impl EffectExecutor for FailingPersistExecutor {
+    fn persist(&mut self, _state: &ScopeState) -> bool {
+        self.persist_ok
+    }
+
+    fn deliver(
+        &mut self,
+        id: &MessageId,
+        _attempt: &AttemptId,
+        _delivery: Delivery,
+        _turn: Option<&TurnId>,
+    ) -> DeliveryResult {
+        *self.deliver_count.borrow_mut() += 1;
+        *self.last_delivered.borrow_mut() = Some(id.to_string());
+        DeliveryResult::Accepted {
+            receipt: Receipt {
+                id: id.clone(),
+                scope: ScopeId::new("demo/main"),
+                turn: TurnId::new("turn-1"),
+            },
+        }
+    }
+
+    fn schedule_timeout(&mut self, _id: &MessageId, _attempt: &AttemptId, _deadline_ms: u64) {}
+    fn cancel_timeout(&mut self, _id: &MessageId, _attempt: &AttemptId) {}
+}
+
+struct FixedClock(RefCell<u64>);
+impl Clock for FixedClock {
+    fn now_ms(&self) -> u64 {
+        *self.0.borrow()
+    }
+}
+
+struct SeqIds(RefCell<u32>);
+impl IdGen for SeqIds {
+    fn next_id(&mut self) -> String {
+        *self.0.borrow_mut() += 1;
+        format!("id-{}", *self.0.borrow())
+    }
+}
+
+fn config() -> RuntimeConfig {
+    RuntimeConfig {
+        scope: ScopeId::new("demo/main"),
+        send_timeout_ms: 1500,
+    }
+}
+
+fn fresh_host(
+    state: ScopeState,
+    executor: FailingPersistExecutor,
+) -> ComposerHost<FailingPersistExecutor, FixedClock, SeqIds> {
+    ComposerHost::new(
+        config(),
+        state,
+        executor,
+        FixedClock(RefCell::new(100)),
+        SeqIds(RefCell::new(0)),
+    )
+}
+
+/// 构造含 active_turn + 一条 Queued(Start) 消息的台账。
+/// 模拟：用户在轮次中提交了消息，持久化已成功，轮次仍在运行。
+fn state_with_queued_during_turn() -> ScopeState {
+    let mut state = ScopeState::new(
+        ScopeId::new("demo/main"),
+        composer_core::ids::GenerationId::new("gen-0"),
+    );
+    state.begin_turn(TurnId::new("turn-1"));
+    state.edit(Snapshot::text("A"));
+    state.handoff(
+        MessageId::new("m1"),
+        composer_core::ids::GenerationId::new("g1"),
+        Delivery::Start,
+        100,
+    )
+    .unwrap();
+    state
+}
+
+/// 构造含一条 Rejected 消息的台账。
+fn state_with_rejected() -> ScopeState {
+    let mut state = ScopeState::new(
+        ScopeId::new("demo/main"),
+        composer_core::ids::GenerationId::new("gen-0"),
+    );
+    state.handoff(
+        MessageId::new("m1"),
+        composer_core::ids::GenerationId::new("g1"),
+        Delivery::Start,
+        100,
+    )
+    .unwrap();
+    state.begin_next(AttemptId::new("a1"));
+    state
+        .settle(
+            &MessageId::new("m1"),
+            Some(&AttemptId::new("a1")),
+            DeliveryResult::Rejected { reason: "拒绝".into() },
+        )
+        .unwrap();
+    state
+}
+
+// —— 用例 1：EndTurn 写未提交派发为零 ——
+
+#[test]
+fn task01_end_turn_dispatch_zero_when_persist_fails() {
+    let mut host = fresh_host(state_with_queued_during_turn(), FailingPersistExecutor::new(false));
+    host.dispatch(Event::EndTurn(TurnId::new("turn-1")));
+    let deliver_count = host.executor_mut().deliver_count();
+    assert_eq!(
+        deliver_count, 0,
+        "写未提交时 EndTurn 不得派发——旧行为：同批 [Persist, Deliver]，Deliver 先于 Persisted(ok=false) 执行"
+    );
+    assert!(host.is_paused(), "persist 失败后暂停");
+    assert_eq!(
+        host.state().submissions[0].status,
+        Status::Queued,
+        "写失败后消息保持 Queued（未派发）"
+    );
+}
+
+// —— 用例 2：Retry 写未提交派发为零 ——
+
+#[test]
+fn task01_retry_dispatch_zero_when_persist_fails() {
+    let mut host = fresh_host(state_with_rejected(), FailingPersistExecutor::new(false));
+    host.dispatch(Event::Retry {
+        id: MessageId::new("m1"),
+    });
+    let deliver_count = host.executor_mut().deliver_count();
+    assert_eq!(
+        deliver_count, 0,
+        "写未提交时 Retry 不得派发——旧行为：同批 [Persist, Deliver]，Deliver 先于 Persisted(ok=false) 执行"
+    );
+    assert!(host.is_paused());
+    assert_eq!(
+        host.state().submissions[0].status,
+        Status::Rejected,
+        "写失败后重试不生效（保持 Rejected）"
+    );
+}
+
+// —— 用例 3：EndTurn 写成功后派发恰好一次 ——
+
+#[test]
+fn task01_end_turn_dispatch_exactly_once_when_persist_succeeds() {
+    let mut host = fresh_host(state_with_queued_during_turn(), FailingPersistExecutor::new(true));
+    host.dispatch(Event::EndTurn(TurnId::new("turn-1")));
+    let deliver_count = host.executor_mut().deliver_count();
+    assert_eq!(
+        deliver_count, 1,
+        "写成功后 EndTurn 派发恰好一次（守卫：修复不破坏成功路径）"
+    );
+    assert_eq!(
+        host.state().submissions[0].status,
+        Status::Sending,
+        "派发后消息状态为 Sending"
+    );
+}
+
+// —— 用例 4：Retry 写成功后派发恰好一次 ——
+
+#[test]
+fn task01_retry_dispatch_exactly_once_when_persist_succeeds() {
+    let mut host = fresh_host(state_with_rejected(), FailingPersistExecutor::new(true));
+    host.dispatch(Event::Retry {
+        id: MessageId::new("m1"),
+    });
+    let deliver_count = host.executor_mut().deliver_count();
+    assert_eq!(
+        deliver_count, 1,
+        "写成功后 Retry 派发恰好一次（守卫：修复不破坏成功路径）"
+    );
+    assert_eq!(
+        host.state().submissions[0].status,
+        Status::Sending,
+        "重试后消息状态为 Sending"
+    );
+}

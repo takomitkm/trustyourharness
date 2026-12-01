@@ -342,8 +342,11 @@ impl Runtime {
             }
         }
         if dirty {
-            // 状态有变更：先落盘（顺序即契约），再在同一批里推进队列产生的派发。
-            self.pump(clock, ids, &mut effects, &mut dirty);
+            // 状态有变更：只落盘，**不**在同批派发。
+            // 派发推迟到 `Persisted { ok: true }` 之后——写未确认时 Deliver 不得与
+            // Persist 同批出现（任务 01：写没提交时不发、失败时不发）。此前的实现
+            // 在本分支先 pump 再插 Persist，宿主按序执行时会先 Deliver、后处理
+            // Persisted{ok=false}，导致落盘失败的消息已被发出。
             effects.insert(0, Effect::Persist(Box::new(self.state.clone())));
         }
         effects
@@ -776,12 +779,21 @@ mod tests {
         assert!(effect_ids(&effects).is_empty(), "忙时排队不立即派发");
         runtime.step(Event::Persisted { ok: true }, &clock, &mut ids);
         assert_eq!(runtime.state().submissions[1].status, Status::Queued);
-        // 结束轮次 → 派发 B：效果里的消息 id 必须是 B，且台账里 B 的 attempt 与之一致。
+        // 结束轮次 → 先落盘（任务 01：写未确认不派发），再回 Persisted(ok) 才派发 B。
         let effects = runtime.step(Event::EndTurn(TurnId::new("turn-1")), &clock, &mut ids);
+        assert!(
+            effect_ids(&effects).is_empty(),
+            "写未确认时不得派发（任务 01）"
+        );
+        assert!(
+            effects.iter().any(|e| matches!(e, Effect::Persist(_))),
+            "EndTurn 产生落盘"
+        );
+        let effects = runtime.step(Event::Persisted { ok: true }, &clock, &mut ids);
         assert_eq!(
             effect_ids(&effects),
             vec![runtime.state().submissions[1].id.to_string()],
-            "派发的是排队中的 B"
+            "落盘确认后派发的是排队中的 B"
         );
         assert_eq!(runtime.state().submissions[1].status, Status::Sending);
     }
