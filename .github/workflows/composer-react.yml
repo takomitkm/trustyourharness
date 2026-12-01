@@ -66,8 +66,8 @@ jobs:
           npm run typecheck
           npm run build:demo
           mkdir -p vendor
-          cp ../../crates/composer-bridge-wasm/pkg/composer_bridge_wasm.js vendor/
-          cp ../../crates/composer-bridge-wasm/pkg/composer_bridge_wasm_bg.wasm vendor/
+          cp ../crates/composer-bridge-wasm/pkg/composer_bridge_wasm.js vendor/
+          cp ../crates/composer-bridge-wasm/pkg/composer_bridge_wasm_bg.wasm vendor/
 
       - name: Playwright chromium
         working-directory: components/chat-composer/app-react
