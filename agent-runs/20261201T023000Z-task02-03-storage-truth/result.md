@@ -81,6 +81,13 @@
 - **共同作者**：由 Aider/agent-improve Markdown 派生的 8 个文档提交按用户要求
   追加 `Co-authored-by: OPaimon <62583707+OPaimon@users.noreply.github.com>`
   （历史重写，`range-diff` 36 对提交对拍确认零内容变化）；后续执行提交不加。
+- **跨标签 CAS 的两处实现缺陷（CI 抓回）**：
+  (a) 写循环用"首次写时现读库中 revision"当起点 ⇒ 把别的标签页已写的新 revision
+  当成自己的起点，**跨标签冲突永远不发生**（静默覆盖）。起点必须是**本标签启动时
+  读到的 revision**。
+  (b) 账本若放成写循环的局部变量，循环退出再重启就回退到加载时值 ⇒ 后续每次写都
+  CAS 冲突（taino-e2e 提交后永不 accepted）。账本必须**跨写循环重启保留**（per-tab
+  thread_local）。
 - **E2E 就绪条件修正**：异步落盘后"submissions 数量达到 N"不再蕴含"已派发"——
   attach case4 / menu case6 / attach case5 三处就绪条件从"等数量"改为"等 accepted 状态"。
   这是"测试的就绪条件必须盯被测行为"的又一实例。
