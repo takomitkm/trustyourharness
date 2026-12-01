@@ -54,10 +54,21 @@ thread_local! {
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
+thread_local! {
+    /// 运行时门控镜像（任务 02 判据用）：(paused, admitting)。
+    static RUNTIME_FLAGS: std::cell::RefCell<(bool, bool)> = const { std::cell::RefCell::new((false, false)) };
+}
+
 pub fn composer_view_json() -> String {
-    LEDGER_MIRROR.with(|cell| {
-        cell.borrow().as_ref().map(|state| serde_json::to_string(state).expect("ledger serializes")).unwrap_or_else(|| "{}".into())
+    let state = LEDGER_MIRROR.with(|cell| {
+        cell.borrow().as_ref().map(|state| serde_json::to_value(state).expect("ledger serializes")).unwrap_or(serde_json::json!({}))
+    });
+    let (paused, admitting) = RUNTIME_FLAGS.with(|cell| *cell.borrow());
+    serde_json::json!({
+        "state": state,
+        "runtime": { "paused": paused, "admitting": admitting },
     })
+    .to_string()
 }
 
 /// 全局 eval：island 清空等 JS 侧动作（web-sys 的 Window::eval 需额外 feature，直接绑全局函数最省）。
@@ -263,6 +274,42 @@ extern "C" {
 
 /// 当前文档内容尺寸（事务替换的 to 端点）。
 #[cfg(target_arch = "wasm32")]
+/// 清空编辑器（FM01 事务式）：taino 走 replace 保历史与选区映射
+///（重建 EditorState 会让选区失联——E1 实录）；island 走 JS controller。
+#[cfg(target_arch = "wasm32")]
+fn clear_editor(
+    taino_editor: &Signal<EditorState>,
+    taino_mode: bool,
+) {
+    if taino_mode {
+        let current = taino_editor.peek().clone();
+        let schema = current.schema().clone();
+        let empty_para = schema
+            .node("paragraph", Default::default(), vec![], vec![])
+            .expect("empty paragraph");
+        let size: usize = (0..current.doc().child_count())
+            .map(|i| current.doc().child(i).node_size())
+            .sum();
+        let mut tx = current.tr();
+        tx.transform()
+            .replace(
+                0,
+                size,
+                taino_edit_dioxus::Slice::new(
+                    taino_edit_core::Fragment::from_nodes(vec![empty_para]),
+                    0,
+                    0,
+                ),
+                &schema,
+            )
+            .expect("clear replace");
+        let next = current.apply(tx);
+        taino_editor.set(next);
+    } else {
+        global_eval("window.__islandController && window.__islandController.clear()");
+    }
+}
+
 fn doc_content_size(editor: &Signal<EditorState>) -> usize {
     let doc = editor.peek().doc().clone();
     (0..doc.child_count()).map(|i| doc.child(i).node_size()).sum()
@@ -279,6 +326,12 @@ struct LoopbackExecutor {
     scenario: String,
     /// 协程句柄槽：use_coroutine 返回后回填（鸡生蛋——executor 在协程内构造）。
     events_slot: Rc<std::cell::RefCell<Option<Coroutine<AppEvent>>>>,
+    /// 落盘请求序号（每次 persist 自增；用于"哪个提交的落盘已确认"）。
+    next_request_id: Rc<std::cell::Cell<u64>>,
+    /// 已确认落盘的最大请求序号（异步回灌时更新）。
+    acked_high_water: Rc<std::cell::Cell<u64>>,
+    /// 受控失败场景（?persist=fail）：不回写 IDB，直接以 ok=false 回灌。
+    persist_fail: bool,
 }
 
 impl EffectExecutor for LoopbackExecutor {
@@ -291,15 +344,30 @@ impl EffectExecutor for LoopbackExecutor {
         #[cfg(target_arch = "wasm32")]
         {
             let json = serde_json::to_string(state).expect("ledger serializes");
-            // expected revision 由 idb 写循环自己维护（串行递增）——调用方不传。
-            let done = idb::request_cas(&self.scope.clone(), &json);
+            let request_id = self.next_request_id.get() + 1;
+            self.next_request_id.set(request_id);
+            // 受控失败夹具（?persist=fail）：不写 IDB，直接回灌失败——
+            // 供 E2E 验证"写失败时编辑器不清空、失败可见"。
+            let done = if self.persist_fail {
+                None
+            } else {
+                // expected revision 由 idb 写循环自己维护（串行递增）——调用方不传。
+                Some(idb::request_cas(&self.scope.clone(), &json))
+            };
             // **句柄在异步任务里取**（不在这里取）：协程句柄要等 use_coroutine 首次
             // poll 后才回填——启动阶段第一次 dispatch 时它还是 None，在这里取会
             // 永久丢掉回灌（admitting 卡死 → 后续 Submit 全被拒）。
             // 2026-12-01 CI 实录：改成 Deferred 后 E2E 超时，根因即此。
             let events_slot = self.events_slot.clone();
+            let acked_high_water = self.acked_high_water.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let ok = done.await.unwrap_or(false);
+                let ok = match done {
+                    Some(done) => done.await.unwrap_or(false),
+                    None => false,
+                };
+                if ok {
+                    acked_high_water.set(acked_high_water.get().max(request_id));
+                }
                 // 等句柄出现（有限次短等待）：它必在协程首次 poll 后回填。
                 let events = wait_for_coroutine(events_slot, 200).await;
                 if let Some(events) = events {
@@ -544,6 +612,19 @@ fn app() -> Element {
     #[cfg(not(target_arch = "wasm32"))]
     let delivery_scenario: String = "accept".into();
 
+    // 任务 02 受控夹具：?persist=fail → 落盘直接失败（验证"写失败不清空编辑器"）。
+    #[cfg(target_arch = "wasm32")]
+    let persist_fail: bool = web_sys::window()
+        .and_then(|window| window.location().search().ok())
+        .and_then(|search| {
+            url::form_urlencoded::parse(search.trim_start_matches('?').as_bytes())
+                .find(|(k, _)| k == "persist")
+                .map(|(_, v)| v == "fail")
+        })
+        .unwrap_or(false);
+    #[cfg(not(target_arch = "wasm32"))]
+    let persist_fail = false;
+
     // 编辑器模式：?editor=taino 走 Pure Rust Editor（E1，D014）。
     #[cfg(target_arch = "wasm32")]
     let editor_mode_taino = web_sys::window()
@@ -608,6 +689,9 @@ fn app() -> Element {
     // 协程句柄槽的另一份引用：use_coroutine 会 move 走 events_slot，
     // 回填用的引用必须先留。
     let events_slot_for_effect = events_slot.clone();
+    // 落盘请求序号（任务 02：判定"哪个提交的写已确认"）。
+    let next_request_id: Rc<std::cell::Cell<u64>> = Rc::new(std::cell::Cell::new(0));
+    let acked_high_water: Rc<std::cell::Cell<u64>> = Rc::new(std::cell::Cell::new(0));
     let scope_for_hook = session_scope.clone();
     let events = use_coroutine(move |mut rx: UnboundedReceiver<AppEvent>| {
         // use_coroutine 的闭包是 FnMut：非 Copy 捕获在体内 clone，再进 async move。
@@ -616,6 +700,8 @@ fn app() -> Element {
         let session_scope = session_scope.clone();
         let delivery_scenario = delivery_scenario.clone();
         let events_slot_for_exec = events_slot.clone();
+        let next_request_id_loop = next_request_id.clone();
+        let acked_high_water_loop = acked_high_water.clone();
         async move {
         // E3c FM09 → 任务 02：读整条记录（state + store revision）。
         // 坏记录不静默当首次启动：记 error 后保留记录、全新台账从 revision+1 起写，
@@ -651,6 +737,9 @@ fn app() -> Element {
                 scope: session_scope.clone(),
                 scenario: delivery_scenario.clone(),
                 events_slot: events_slot_for_exec,
+                next_request_id: next_request_id_loop.clone(),
+                acked_high_water: acked_high_water_loop.clone(),
+                persist_fail,
             },
             PlatformClock,
             PlatformIds(0),
@@ -672,6 +761,9 @@ fn app() -> Element {
                 taino_editor_loop.set(next);
             }
         }
+        // 任务 02：待清空的提交（提交文本 + 该次落盘请求序号）。
+        // 只有在**落盘确认成功**后才清空编辑器；失败则保留文本（失败可见）。
+        let mut pending_clear: Option<(String, u64)> = None;
         let mut session = composer_completion::CompletionSession::new();
         // E5a：Loader 装载原生插件——候选菜单/命令面从插件贡献读取（不再宿主硬编码）。
         let mut plugin_loader = composer_plugin_api::Loader::new();
@@ -718,6 +810,11 @@ fn app() -> Element {
                 AppEvent::Runtime(event) => {
                     let was_submit = matches!(event, Event::Submit);
                     let was_edit = matches!(event, Event::Edit { .. });
+                    // 落盘回执（任务 02）：ok = Some(bool) 时按"写结果"决定清空时机。
+                    let persist_ack: Option<bool> = match &event {
+                        Event::Persisted { ok } => Some(*ok),
+                        _ => None,
+                    };
                     // E5a：/ 命令面——斜杠开头的 Submit 不进 outbox，改走 Commands（在 dispatch 前拦截）。
                     #[cfg(target_arch = "wasm32")]
                     let event = if was_submit && taino_mode {
@@ -794,6 +891,9 @@ fn app() -> Element {
                     host.dispatch(event);
                     ledger.set(host.state().clone());
                     admitting.set(host.is_admitting());
+                    RUNTIME_FLAGS.with(|cell| {
+                        *cell.borrow_mut() = (host.is_paused(), host.is_admitting());
+                    });
                     #[cfg(target_arch = "wasm32")]
                     web_sys::console::log_1(&format!(
                         "e3d: after subs={:?} admitting={} paused={}",
@@ -803,37 +903,38 @@ fn app() -> Element {
                     ).into());
                     #[cfg(feature = "desktop")]
                     trace_state(host.state());
+                    #[cfg(target_arch = "wasm32")]
                     if was_submit && host.last_dispatch_handed_off() {
-                        // FM01：交接成功 → 编辑器文本随草稿清空（交接与清空是同一次状态变更的
-                        // UI 面）。taino 重建空文档（undo 栈重置——D014 已知差异）；island 走 JS。
-                        if taino_mode {
-                            // FM01 事务式清空：保历史与选区映射（重建 EditorState 会让选区
-                            // 失联——后续打字反转，E1 实录）。
-                            let current = taino_editor_loop.peek().clone();
-                            let schema = current.schema().clone();
-                            let empty_para = schema
-                                .node("paragraph", Default::default(), vec![], vec![])
-                                .expect("empty paragraph");
-                            let size: usize = (0..current.doc().child_count())
-                                .map(|i| current.doc().child(i).node_size())
-                                .sum();
-                            let mut tx = current.tr();
-                            tx.transform()
-                                .replace(
-                                    0,
-                                    size,
-                                    taino_edit_dioxus::Slice::new(
-                                        taino_edit_core::Fragment::from_nodes(vec![empty_para]),
-                                        0,
-                                        0,
-                                    ),
-                                    &schema,
-                                )
-                                .expect("clear replace");
-                            let next = current.apply(tx);
-                            taino_editor_loop.set(next);
-                        } else {
-                            global_eval("window.__islandController && window.__islandController.clear()");
+                        // 任务 02：交接成功**先不清空**——记下提交文本与该次落盘请求序号，
+                        // 等 Persisted{ok:true} 确认后再清。写失败时编辑器保留文本（失败可见），
+                        // 且"新输入不会被旧确认清掉"（确认时会比对编辑器当前文本）。
+                        let submitted = host
+                            .state()
+                            .submissions
+                            .last()
+                            .map(|item| item.snapshot.text.clone())
+                            .unwrap_or_default();
+                        pending_clear = Some((submitted, host.executor_mut().next_request_id.get()));
+                        let _ = pending_clear;
+                    }
+                    // 落盘回执：成功且已覆盖该次提交的写 → 清空（文本未变时）。
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(ok) = persist_ack {
+                        if let Some((submitted, request_id)) = pending_clear.take() {
+                            let acked = acked_high_water.get();
+                            if ok && acked >= request_id {
+                                let editor_text = if taino_mode {
+                                    doc_plain_text(taino_editor_loop.peek().doc())
+                                } else {
+                                    // island 走 JS 面：文本比对在 JS 侧不可直读，
+                                    // 按"提交后未再输入"的保守假设清空（taino 主线有逐字比对）。
+                                    submitted.clone()
+                                };
+                                if editor_text == submitted {
+                                    clear_editor(&taino_editor_loop, taino_mode);
+                                }
+                            }
+                            // ok=false：不清空（失败可见）；pending 丢弃，重试会重新登记。
                         }
                     }
                     // E3a 菜单联动：Submit → dismiss（提交关菜单）；Edit → 触发检测 + 候选。

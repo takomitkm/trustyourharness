@@ -125,6 +125,45 @@ await page.waitForTimeout(300);
 const after = await page.evaluate(() => document.querySelector(".candidate.highlighted")?.textContent);
 check("4 悬停定位高亮（第 3 项）", before !== after && after !== null, JSON.stringify({ before, after }));
 
+// ═══ 6. 写失败不清空编辑器（任务 02 完成标准 4）═══
+// 受控夹具 ?persist=fail：落盘直接失败（不写 IDB，回灌 ok=false）。
+const failScope = `idb-fail-${Date.now()}`;
+const failPage = await context.newPage();
+const failErrors = [];
+failPage.on("pageerror", (e) => failErrors.push(String(e).slice(0, 200)));
+await failPage.goto(`${server.url}?editor=taino&scope=${failScope}&persist=fail`);
+await failPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await failPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await failPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await failPage.keyboard.type("写失败也不能丢");
+await failPage.keyboard.press("Enter");
+await failPage.waitForFunction(
+  () => window.__composerView()?.runtime?.paused === true,
+  undefined,
+  { timeout: 10000 },
+).catch(() => {});
+const failView = await failPage.evaluate(() => window.__composerView());
+const failText = await failPage.evaluate(() => document.querySelector('[contenteditable="true"]')?.textContent ?? "");
+check("6a 写失败 → 暂停（FM14）", failView?.runtime?.paused === true, JSON.stringify(failView?.runtime));
+check("6b 写失败不清空编辑器（失败可见）", failText.includes("写失败也不能丢"), JSON.stringify(failText.slice(0, 80)));
+const failRecord = await failPage.evaluate(async (scope) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return null;
+  return await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => resolve(null);
+  });
+}, failScope);
+check("6c 写失败未落盘到 IDB", failRecord === null, JSON.stringify(failRecord));
+check("6d 写失败页零未捕获错误", failErrors.length === 0, JSON.stringify(failErrors));
+await failPage.close();
+
 check("5a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
 
 const failed = results.filter((item) => !item.pass);

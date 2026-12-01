@@ -69,8 +69,9 @@ export const INDEX_HTML = String.raw`<!DOCTYPE html>
   <script type="module">
     import init, { composer_view_json } from './app_web.js';
     init().then(() => {
-      // PoC 测试钩子：E2E 断言走 __composerView().state.<台账字段>。
-      window.__composerView = () => ({ state: JSON.parse(composer_view_json()) });
+      // PoC 测试钩子：E2E 断言走 __composerView().state.<台账字段>；
+      // 运行时门控走 __composerView().runtime.{paused,admitting}（任务 02）。
+      window.__composerView = () => JSON.parse(composer_view_json());
     }).catch((error) => { document.body.prepend('WASM init failed: ' + error); });
   </script>
 </body>
