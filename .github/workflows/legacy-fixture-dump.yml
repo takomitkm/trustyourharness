@@ -1,0 +1,93 @@
+# 任务 06 fixture 溯源：用旧版本 build 实际产出一份 IDB 记录（手动触发，一次性取件）。
+# 说明：checkout 当前 ref 后把 components/chat-composer 覆盖为旧 commit（pre-Task-02）的文件，
+# 按那个年代的构建步骤（npm + cargo wasm + bindgen + island bundle）构建，再跑 dump-legacy-idb.mjs。
+# 产物 legacy-record.json 由人工脱敏后收入 crates/composer-session-store/tests/fixtures/。
+name: legacy-fixture-dump
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: 旧 app commit（pre-Task-02；默认 813038a = Task 01 收尾、IDB 记录仍为裸字符串）
+        required: true
+        default: 813038a54d68d3666bca30a4a8d7b2c1034bff14
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-fixture-dump
+  cancel-in-progress: false
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CE_BROWSER_CHANNEL: chromium
+      LEGACY_COMMIT: ${{ inputs.source_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Overlay old app tree
+        run: git checkout "$LEGACY_COMMIT" -- components/chat-composer
+
+      - name: Restore dump script from the dispatching ref
+        run: |
+          git show "origin/main:components/chat-composer/app-web/verify/dump-legacy-idb.mjs" \
+            > components/chat-composer/app-web/verify/dump-legacy-idb.mjs
+
+      - name: Rust toolchain (stable + wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+            components/chat-composer/target
+          key: legacy-dump-${{ runner.os }}-cargo-${{ hashFiles('components/chat-composer/**/Cargo.lock', 'components/chat-composer/**/Cargo.toml') }}
+          restore-keys: legacy-dump-${{ runner.os }}-cargo-
+
+      - name: wasm-bindgen-cli 0.2.130
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Build app-web (wasm32 + bindgen)
+        working-directory: components/chat-composer/app-web
+        run: |
+          cargo build --release --target wasm32-unknown-unknown
+          mkdir -p vendor
+          wasm-bindgen --target web --out-dir vendor --out-name app_web \
+            target/wasm32-unknown-unknown/release/app-web.wasm
+
+      - name: Lexical Island bundle
+        working-directory: components/chat-composer/lexical-island
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          cp .runtime/island.js ../app-web/vendor/island.js
+
+      - name: Playwright chromium
+        working-directory: components/chat-composer/app-web
+        run: |
+          npm install playwright-core --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Dump legacy IDB record
+        working-directory: components/chat-composer/app-web/verify
+        run: node dump-legacy-idb.mjs
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-record
+          path: components/chat-composer/app-web/verify/legacy-record.json
+          if-no-files-found: error
