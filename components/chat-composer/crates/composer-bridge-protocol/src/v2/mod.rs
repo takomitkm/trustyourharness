@@ -18,6 +18,7 @@ pub mod common;
 pub mod content;
 pub mod effect;
 pub mod event;
+pub mod mapper;
 pub mod outcome;
 pub mod snapshot;
 
@@ -89,12 +90,13 @@ impl AckRequestDto {
 mod tests {
     use super::*;
 
-    /// 架构约束测试（规格 §10.3）：V2 DTO 文件不得引用 composer-core 类型——
+    /// 架构约束测试（规格 §10.3）：V2 的**公开 DTO 文件**不得依赖 composer-core 类型——
     /// L3 独立性由"根本不 import"保证，而不是靠 review。
-    /// （mod.rs 自身含本测试的断言字样，故只检查六个纯 DTO 文件。）
+    /// （mod.rs 自身含本测试的断言字样；mapper.rs 是规格允许的私有映射实现，
+    ///   它**可以**用 core 类型——豁免是显式的，不是靠"没扫到"。）
     #[test]
-    fn v2_module_never_imports_core_types() {
-        const SOURCES: &[&str] = &[
+    fn v2_public_dtos_never_import_core_types() {
+        const PUBLIC_DTO_SOURCES: &[&str] = &[
             include_str!("common.rs"),
             include_str!("content.rs"),
             include_str!("effect.rs"),
@@ -102,13 +104,28 @@ mod tests {
             include_str!("outcome.rs"),
             include_str!("snapshot.rs"),
         ];
-        for source in SOURCES {
+        for source in PUBLIC_DTO_SOURCES {
             assert!(
                 !source.contains("composer_core"),
-                "V2 DTO 不得依赖 composer-core"
+                "V2 公开 DTO 不得依赖 composer-core"
             );
-            assert!(!source.contains("ScopeState"), "V2 DTO 不得出现 ScopeState");
+            assert!(!source.contains("ScopeState"), "V2 公开 DTO 不得出现 ScopeState");
         }
+    }
+
+    /// Mapper 豁免的边界：它是唯一能用 core 类型的地方，且必须是映射实现。
+    #[test]
+    fn mapper_is_the_only_core_aware_module() {
+        const MAPPER: &str = include_str!("mapper.rs");
+        assert!(
+            MAPPER.contains("composer_core"),
+            "mapper.rs 应显式使用 core 类型（映射实现）"
+        );
+        // 但 mapper 不得把 core 类型塞进 DTO 字段——映射只能产出协议类型。
+        assert!(
+            !MAPPER.contains("pub struct"),
+            "mapper.rs 不应定义新的公开结构体（DTO 定义在各自的 dto 文件）"
+        );
     }
 
     #[test]

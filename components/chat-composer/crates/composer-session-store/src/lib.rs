@@ -437,7 +437,12 @@ mod tests {
         assert_eq!(back.submissions.len(), 1);
         assert_eq!(back.submissions[0].id.as_str(), "m1");
         assert_eq!(back.submissions[0].status, Status::Rejected);
-        assert_eq!(back.draft.snapshot.text, "草稿");
+        // 交接后草稿已清空（FM01）——内容在 submission 里，不在草稿里。
+        assert_eq!(back.draft.snapshot.text, "", "交接后草稿为空（FM01）");
+        assert_eq!(
+            back.submissions[0].snapshot.text, "草稿",
+            "提交内容随 submission 往返保留"
+        );
     }
 
     #[test]
@@ -467,18 +472,30 @@ mod tests {
     }
 
     #[test]
-    fn legacy_migration_is_idempotent_on_second_pass() {
+    fn new_format_is_not_accepted_as_legacy() {
+        // 新格式**不该**被 legacy 迁移入口吞下——它是不同格式，报错要明确。
         let state = sample_state();
         let legacy_bytes = serde_json::to_vec(&state).unwrap();
         let (envelope, _) = migrate_legacy_scope_json(&legacy_bytes).unwrap();
-        // 新格式再迁一次：内容不应漂移（身份/数量一致）。
-        let again = serde_json::to_vec(&envelope).unwrap();
-        let (envelope2, report2) = migrate_legacy_scope_json(&again).unwrap();
-        assert_eq!(report2.messages, report2.messages);
-        assert_eq!(
-            envelope2.payload.submissions.len(),
-            envelope.payload.submissions.len()
+        let new_bytes = serde_json::to_vec(&envelope).unwrap();
+        let error = migrate_legacy_scope_json(&new_bytes).unwrap_err();
+        assert!(
+            error.contains("解析失败"),
+            "新格式走 legacy 入口必须明确报错：{error}"
         );
+    }
+
+    #[test]
+    fn new_format_decodes_through_its_own_envelope() {
+        // 新格式走自己的入口：解码成功 + 往返稳定。
+        let state = sample_state();
+        let legacy_bytes = serde_json::to_vec(&state).unwrap();
+        let (envelope, report) = migrate_legacy_scope_json(&legacy_bytes).unwrap();
+        let new_bytes = envelope.encode().unwrap();
+        let decoded = composer_session_format::envelope::PersistedEnvelopeV1::decode(&new_bytes)
+            .unwrap();
+        assert_eq!(decoded, envelope, "新格式往返稳定");
+        assert_eq!(decoded.payload.submissions.len(), report.messages);
     }
 
     #[test]
