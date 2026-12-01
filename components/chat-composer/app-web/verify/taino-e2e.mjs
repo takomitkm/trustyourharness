@@ -23,6 +23,8 @@ const browser = await chromium.launch({ channel: launchChannel(), headless: true
 const page = await (await browser.newContext()).newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
+// 诊断期：全量 console（任务 02 的 Deferred 回灌时序需要看页面侧日志）。
+page.on("console", (m) => console.log("[console]", m.text().slice(0, 200)));
 
 const results = [];
 const check = (name, cond, detail) => { results.push({ name, pass: Boolean(cond), detail }); console.log(`${cond ? "✔" : "✖"} ${name}${cond ? "" : ` — ${detail}`}`); };
