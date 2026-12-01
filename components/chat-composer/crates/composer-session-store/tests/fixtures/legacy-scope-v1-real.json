@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "scope": "legacy-demo",
+  "revision": 0,
+  "draft": {
+    "generation": "w-1a23055b979-43",
+    "revision": 19,
+    "snapshot": {
+      "text": "legacy draft",
+      "attachment_ids": [],
+      "reference_ids": []
+    }
+  },
+  "submissions": [
+    {
+      "id": "w-1a23055b957-20",
+      "scope": "legacy-demo",
+      "source_generation": "gen-0",
+      "snapshot": {
+        "text": "legacy message one",
+        "attachment_ids": [],
+        "reference_ids": []
+      },
+      "status": "accepted",
+      "delivery": "start",
+      "queued_for_turn": null,
+      "attempt": "w-1a23055b958-22",
+      "attempts": 0,
+      "created_at_ms": 1796107254103,
+      "reason": null
+    },
+    {
+      "id": "w-1a23055b979-42",
+      "scope": "legacy-demo",
+      "source_generation": "w-1a23055b957-21",
+      "snapshot": {
+        "text": "legacy message two",
+        "attachment_ids": [],
+        "reference_ids": []
+      },
+      "status": "queued",
+      "delivery": "start",
+      "queued_for_turn": "turn-w-1a23055b957-20",
+      "attempt": null,
+      "attempts": 0,
+      "created_at_ms": 1796107254137,
+      "reason": null
+    }
+  ],
+  "active_turn": "turn-w-1a23055b957-20",
+  "finished_turns": [],
+  "pending_receipts": []
+}

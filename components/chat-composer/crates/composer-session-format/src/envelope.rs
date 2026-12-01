@@ -119,6 +119,16 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_version_with_mismatched_payload_still_reports_version() {
+        // 任务 06 验收：版本不支持**且** payload 形状也不匹配 → 必须先报"版本不支持"，
+        // 不能先报 payload 解析错（否则排查方向被引到错误的地方）。
+        let bytes =
+            br#"{"format":"composer-scope","format_version":99,"payload":{"totally":"different"}}"#;
+        let error = PersistedEnvelopeV1::decode(bytes).unwrap_err();
+        assert!(error.contains("不支持的持久化格式版本"), "{error}");
+    }
+
+    #[test]
     fn corrupt_json_is_rejected_and_does_not_suggest_overwrite() {
         let error = PersistedEnvelopeV1::decode(b"{ not json").unwrap_err();
         assert!(error.contains("解析失败"), "{error}");

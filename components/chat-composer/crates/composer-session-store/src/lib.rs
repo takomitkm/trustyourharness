@@ -390,6 +390,90 @@ pub fn domain_to_envelope(state: &ScopeState) -> Result<PersistedEnvelopeV1, Map
     Ok(PersistedEnvelopeV1::new(domain_to_persisted(state)?))
 }
 
+// ——————————————————————————————————————————————————————————————
+// 迁移写路径（规格 §3.6：验证通过才写独立新位置；旧字节全程只读）
+// ——————————————————————————————————————————————————————————————
+
+/// 迁移验收结果：新格式信封 + 字节 + 报告（**不落盘**，供调用方先验证）。
+#[derive(Clone, Debug)]
+pub struct MigrationOutcome {
+    pub envelope: PersistedEnvelopeV1,
+    /// 编码后的新格式字节（已通过重新解码比对）。
+    pub persisted_bytes: Vec<u8>,
+    pub report: MigrationReport,
+}
+
+/// 旧 → 新 → 验证：编码后**重新解码**并比对完整信封（身份/数量/状态）。
+///
+/// 完成标准（3）的落点：不以「反序列化不报错」当作等价。
+pub fn migrate_and_verify(bytes: &[u8]) -> Result<MigrationOutcome, String> {
+    let (envelope, report) = migrate_legacy_scope_json(bytes)?;
+    let persisted_bytes = envelope.encode()?;
+    let decoded = PersistedEnvelopeV1::decode(&persisted_bytes)
+        .map_err(|error| format!("迁移结果重新解码失败: {error}"))?;
+    if decoded != envelope {
+        return Err("迁移结果重新解码后与迁移结果不一致".into());
+    }
+    Ok(MigrationOutcome {
+        envelope,
+        persisted_bytes,
+        report,
+    })
+}
+
+/// 旧文件 → 独立新位置（原子写）：旧文件全程只读；验证通过才写；失败不留半成品。
+///
+/// 纪律（规格 §3.6 + 计划任务 06 完成标准 2）：
+/// - 先读旧字节 → 迁移 → 重新解码验证 → 才写；
+/// - 写用「同目录临时文件 + rename」：中断只会留下临时文件，新位置要么不存在要么完整；
+/// - 写完回读校验，并再次确认旧文件逐字节未变；
+/// - 任何失败（旧数据损坏 / 版本不支持 / 写失败）都不改旧字节、不留错误的新数据。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn migrate_legacy_file_to(
+    legacy_path: &std::path::Path,
+    new_path: &std::path::Path,
+) -> Result<MigrationReport, String> {
+    let legacy_bytes = std::fs::read(legacy_path)
+        .map_err(|error| format!("读取旧记录失败（{}）: {error}", legacy_path.display()))?;
+    let outcome = migrate_and_verify(&legacy_bytes)?;
+    write_bytes_atomically(new_path, &outcome.persisted_bytes)?;
+    // 回读校验：新位置确实能解码，且与迁移结果一致（不以"写成功"当通过）。
+    let stored = std::fs::read(new_path)
+        .map_err(|error| format!("回读新位置失败（{}）: {error}", new_path.display()))?;
+    let decoded = PersistedEnvelopeV1::decode(&stored)?;
+    if decoded != outcome.envelope {
+        return Err("新位置回读与迁移结果不一致".into());
+    }
+    let legacy_after = std::fs::read(legacy_path)
+        .map_err(|error| format!("迁移后回读旧记录失败: {error}"))?;
+    if legacy_after != legacy_bytes {
+        return Err("旧记录在迁移过程中被改动（违反只读纪律）".into());
+    }
+    Ok(outcome.report)
+}
+
+/// 同目录临时文件 + rename（同一目录内 rename 为原子替换）。
+#[cfg(not(target_arch = "wasm32"))]
+fn write_bytes_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let file_name = path
+        .file_name()
+        .ok_or("新位置缺少文件名")?
+        .to_string_lossy()
+        .into_owned();
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let tmp = parent.join(format!(".{file_name}.migrating"));
+    std::fs::write(&tmp, bytes)
+        .map_err(|error| format!("写临时文件失败（{}）: {error}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("替换新位置失败（{}）: {error}", path.display())
+    })?;
+    Ok(())
+}
+
 /// 格式标识（便于调用方断言"我写的是哪个格式"）。
 pub const FORMAT: &str = PERSISTED_FORMAT;
 
@@ -512,5 +596,103 @@ mod tests {
     fn corrupt_legacy_bytes_are_rejected_not_overwritten() {
         let error = migrate_legacy_scope_json(b"{ not json").unwrap_err();
         assert!(error.contains("解析失败"), "{error}");
+    }
+
+    #[test]
+    fn migrate_and_verify_reencodes_and_matches() {
+        let state = sample_state();
+        let legacy_bytes = serde_json::to_vec(&state).unwrap();
+        let outcome = migrate_and_verify(&legacy_bytes).unwrap();
+        let decoded =
+            composer_session_format::envelope::PersistedEnvelopeV1::decode(&outcome.persisted_bytes)
+                .unwrap();
+        assert_eq!(decoded, outcome.envelope, "写出的字节重新解码必须与迁移结果一致");
+        assert_eq!(outcome.envelope.format_version, 1);
+        assert_eq!(outcome.report.messages, outcome.envelope.payload.submissions.len());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "composer-session-store-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_migration_writes_only_valid_new_location_and_keeps_legacy_bytes() {
+        let state = sample_state();
+        let legacy_bytes = serde_json::to_vec(&state).unwrap();
+        let dir = temp_dir("file-migration");
+        let legacy_path = dir.join("legacy.json");
+        let new_path = dir.join("scope-v1.json");
+        std::fs::write(&legacy_path, &legacy_bytes).unwrap();
+
+        let report = migrate_legacy_file_to(&legacy_path, &new_path).unwrap();
+        assert_eq!(report.messages, 1);
+        assert_eq!(std::fs::read(&legacy_path).unwrap(), legacy_bytes, "旧字节逐字节不变");
+        let stored = std::fs::read(&new_path).unwrap();
+        let decoded = composer_session_format::envelope::PersistedEnvelopeV1::decode(&stored).unwrap();
+        assert_eq!(decoded.payload.scope_id, "demo/main");
+        assert_eq!(decoded.payload.submissions.len(), 1);
+        assert!(!dir.join(".scope-v1.json.migrating").exists(), "临时文件已换入正式位置");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn interrupted_migration_retry_recovers() {
+        let state = sample_state();
+        let legacy_bytes = serde_json::to_vec(&state).unwrap();
+        let dir = temp_dir("interrupted-retry");
+        let legacy_path = dir.join("legacy.json");
+        let new_path = dir.join("scope-v1.json");
+        std::fs::write(&legacy_path, &legacy_bytes).unwrap();
+        // 模拟「上次迁移在写临时文件后被打断」：留下半截临时文件，新位置不存在。
+        std::fs::write(dir.join(".scope-v1.json.migrating"), b"{\"partial\":").unwrap();
+        assert!(!new_path.exists());
+
+        let report = migrate_legacy_file_to(&legacy_path, &new_path).unwrap();
+        assert_eq!(report.messages, 1);
+        assert_eq!(std::fs::read(&legacy_path).unwrap(), legacy_bytes, "重试不损坏旧字节");
+        let stored = std::fs::read(&new_path).unwrap();
+        assert!(
+            composer_session_format::envelope::PersistedEnvelopeV1::decode(&stored).is_ok(),
+            "重试后的新位置必须是完整记录"
+        );
+        assert!(!dir.join(".scope-v1.json.migrating").exists(), "重试换入后无残留临时文件");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn corrupt_legacy_does_not_touch_existing_new_location() {
+        let dir = temp_dir("corrupt-legacy");
+        let legacy_path = dir.join("legacy.json");
+        let new_path = dir.join("scope-v1.json");
+        std::fs::write(&legacy_path, b"{ broken legacy").unwrap();
+        let sentinel = b"existing valid record kept".to_vec();
+        std::fs::write(&new_path, &sentinel).unwrap();
+
+        let error = migrate_legacy_file_to(&legacy_path, &new_path).unwrap_err();
+        assert!(error.contains("解析失败"), "{error}");
+        assert_eq!(std::fs::read(&new_path).unwrap(), sentinel, "失败重试不得覆盖已有新位置");
+        assert_eq!(std::fs::read(&legacy_path).unwrap(), b"{ broken legacy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn missing_legacy_file_is_an_error_and_writes_nothing() {
+        let dir = temp_dir("missing-legacy");
+        let new_path = dir.join("scope-v1.json");
+        let error = migrate_legacy_file_to(&dir.join("absent.json"), &new_path).unwrap_err();
+        assert!(error.contains("读取旧记录失败"), "{error}");
+        assert!(!new_path.exists(), "源不存在时不得产出新记录");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

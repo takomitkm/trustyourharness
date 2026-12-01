@@ -5,3 +5,4 @@ demo2-run.sh
 pump-smoke.sh
 fmt-check.sh
 *.tgz
+target/
