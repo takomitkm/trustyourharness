@@ -138,11 +138,11 @@ fn state_with_rejected() -> ScopeState {
         100,
     )
     .unwrap();
-    state.begin_next(AttemptId::new("a1"));
+    let (_, attempt, _, _) = state.begin_next(AttemptId::new("a1")).unwrap();
     state
         .settle(
             &MessageId::new("m1"),
-            Some(&AttemptId::new("a1")),
+            Some(&attempt),
             DeliveryResult::Rejected { reason: "拒绝".into() },
         )
         .unwrap();
@@ -202,8 +202,8 @@ fn task01_end_turn_dispatch_exactly_once_when_persist_succeeds() {
     );
     assert_eq!(
         host.state().submissions[0].status,
-        Status::Sending,
-        "派发后消息状态为 Sending"
+        Status::Accepted,
+        "派发后宿主立即回执接纳：全链正确终态为 Accepted"
     );
 }
 
@@ -222,7 +222,7 @@ fn task01_retry_dispatch_exactly_once_when_persist_succeeds() {
     );
     assert_eq!(
         host.state().submissions[0].status,
-        Status::Sending,
-        "重试后消息状态为 Sending"
+        Status::Accepted,
+        "重试后宿主立即回执接纳：全链正确终态为 Accepted"
     );
 }

@@ -44,6 +44,10 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.130
 
+      - name: Build wasm demo guest (carrier tests fixture)
+        working-directory: components/chat-composer
+        run: cargo build -p wasm-demo-guest --target wasm32-unknown-unknown --release
+
       - name: Workspace Rust tests
         working-directory: components/chat-composer
         run: cargo test --workspace --no-fail-fast
