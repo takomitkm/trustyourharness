@@ -75,6 +75,12 @@
    第一次 dispatch 发生在回填之前 ⇒ persist 时取句柄拿到 None ⇒ **回灌永久丢失**
    （admitting 卡死 → 后续 Submit 全被拒）。修法：句柄改在**异步任务内部**取，
    并有限次短等待兜底。
+6. **事件循环句柄槽从未被回填（第三处，也是最隐蔽的）**：`events_slot_hook` 声明后
+   从未使用 → `Rc<RefCell<Option<Coroutine>>>` 恒为 `None` ⇒ `schedule_timeout`
+   与 persist 回灌**双双静默失效**（超时从未真正触发过，只是恰好没有判据依赖它）。
+   诊断证据（taino-e2e 全量 console）：`persist ack lost: event loop handle never
+   became available` + `admitting=true` 永久卡住。修法：`use_effect` 回填句柄；
+   `wait_for_coroutine` 用微任务让出（E3c 实录：spawn_local 下 setTimeout Promise 不触发）。
 
 ## 已知问题 / 边界
 
