@@ -10,7 +10,8 @@
 # 用法：
 #   ./verify.sh              # 全量：Rust 测试 + wasm 构建 + 七套 E2E
 #   ./verify.sh quick        # 快验：Rust 测试 + wasm 构建 + 一套 E2E（taino 基线）
-#   ./verify.sh build        # 只构建（不跑浏览器）
+#   ./verify.sh test         # 只跑 Rust workspace 测试
+#   ./verify.sh build        # 只构建（wasm + bindgen + island bundle；不跑测试/E2E）
 #   ./verify.sh e2e          # 只跑 E2E（复用已构建产物）
 #
 # 环境变量：
@@ -41,13 +42,13 @@ for tool in "$CARGO" "$NODE"; do
 done
 
 # —— 1. Rust 原生测试 ——
-if [ "$MODE" != "e2e" ]; then
+if [ "$MODE" = "all" ] || [ "$MODE" = "quick" ] || [ "$MODE" = "test" ]; then
   stage "1. Rust workspace tests"
   "$CARGO" test --workspace --no-fail-fast || fail "rust-tests" "cargo test --workspace failed"
 fi
 
 # —— 2. app-web wasm32 构建 + bindgen ——
-if [ "$MODE" != "e2e" ]; then
+if [ "$MODE" = "all" ] || [ "$MODE" = "quick" ] || [ "$MODE" = "build" ]; then
   stage "2. app-web wasm32 build + bindgen"
   ( cd app-web && "$CARGO" build --release --target wasm32-unknown-unknown ) \
     || fail "app-web-build" "app-web wasm32 build failed"
@@ -73,8 +74,8 @@ if [ "$MODE" != "e2e" ]; then
 fi
 
 # —— 5. 浏览器 E2E ——
-if [ "$MODE" = "build" ]; then
-  stage "done (build only)"
+if [ "$MODE" = "build" ] || [ "$MODE" = "test" ]; then
+  stage "done ($MODE only)"
   exit 0
 fi
 

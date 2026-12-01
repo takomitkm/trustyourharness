@@ -49,24 +49,13 @@ jobs:
         working-directory: components/chat-composer/plugins/wasm-demo-guest
         run: cargo build --target wasm32-unknown-unknown --release
 
-      - name: Workspace Rust tests
+      - name: Workspace Rust tests (verify.sh test)
         working-directory: components/chat-composer
-        run: cargo test --workspace --no-fail-fast
+        run: bash verify.sh test
 
-      - name: Build app-web (wasm32 + bindgen)
-        working-directory: components/chat-composer/app-web
-        run: |
-          cargo build --release --target wasm32-unknown-unknown
-          mkdir -p vendor
-          wasm-bindgen --target web --out-dir vendor --out-name app_web \
-            target/wasm32-unknown-unknown/release/app-web.wasm
-
-      - name: Lexical Island bundle
-        working-directory: components/chat-composer/lexical-island
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-          cp .runtime/island.js ../app-web/vendor/island.js
+      - name: Build wasm artifacts (verify.sh build)
+        working-directory: components/chat-composer
+        run: bash verify.sh build
 
       - name: Playwright chromium
         working-directory: components/chat-composer/app-web
