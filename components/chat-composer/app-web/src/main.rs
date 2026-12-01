@@ -922,7 +922,7 @@ fn app() -> Element {
                     #[cfg(target_arch = "wasm32")]
                     if let Some(ok) = persist_ack {
                         if let Some((submitted, request_id)) = pending_clear.take() {
-                            let acked = acked_high_water.get();
+                            let acked = acked_high_water_loop.get();
                             if ok && acked >= request_id {
                                 let editor_text = if taino_mode {
                                     doc_plain_text(taino_editor_loop.peek().doc())
