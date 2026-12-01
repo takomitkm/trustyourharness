@@ -29,6 +29,17 @@
 缺失的证据；不能用回环 fixture 证明真实服务部署就绪。除当前任务需要外，不迁移其他宿主、
 不加通用框架、不改手动 CI 的触发约定。
 
+## 执行状态（随执行更新）
+
+| 任务 | 状态 | 证据 |
+|---|---|---|
+| 01 | ✅ 已完成（2026-12-01） | 修复 `composer-runtime` dirty 分支只发 Persist；4 回归用例 red-green 闭环；GHA run 46550729990 success；Run 台账 `agent-runs/20261201T004300Z-task01-dispatch-gate/` |
+| 02 | 待执行 | — |
+| 03 | 待执行 | — |
+| 04 | 部分：CI 已补 wasm guest 构建步骤（随 01 提交） | `composer.yml` |
+| 05 | 待执行 | — |
+| 06–08 | 待执行 | — |
+
 ## 01 · 共享 Runtime：提交确认后才派发
 
 > **任务：**修复 Composer 持久化与传输的共享时序。用真实 `Runtime` / `ComposerHost` 的回归测试
