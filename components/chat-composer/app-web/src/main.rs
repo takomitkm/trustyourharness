@@ -238,7 +238,9 @@ async fn wait_for_coroutine(
         if let Some(handle) = slot.borrow().clone() {
             return Some(handle);
         }
-        js_sleep(1).await;
+        // 让出一次微任务（不用 setTimeout —— E3c 实录：spawn_local 下
+        // JsFuture::from(setTimeout Promise) 会卡死，回调不触发）。
+        let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED)).await;
     }
     slot.borrow().clone()
 }
