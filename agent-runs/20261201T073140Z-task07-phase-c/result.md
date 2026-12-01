@@ -32,13 +32,15 @@
 - 46605976726 **success**（七套 E2E；结构化提交 + reload 结构保留）
 - 46609019115 **fail** → E2E `waitRevision` 把 `min` 留在 Node 闭包，页面函数拿不到
 - **46609798578 success**（七套 E2E 全过，含 V2 记录/迁移/未知版本/AssetStore/两标签页 CAS）
+- **46637814420 success**（`?persist=slow` 慢回执：提交后 admitting 窗口内输入的新草稿不被迟到的确认清除）
 - 本机静态：`cargo check`（workspace、wasm32、adapter tests）+ `node --check` + semgrep 循环规则
 
 ## 已知问题 / 边界
 
 - **Lexical、React、Desktop 未切 V2**（按要求保留旧接线）；V1 调用者与 V1 DTO 保留。
-- "旧保存确认不清除新草稿"：逻辑有文本比对守卫；但 admitting 窗口内 Edit 按 FM07 被拒，
-  该场景只剩理论窗口，**未单独做延迟确认 E2E**。已实测的是"写失败不清空"（IDB 6b）。
+- "旧保存确认不清除新草稿"：已补 `?persist=slow`（只延迟回执 1200ms，写仍是真写）+
+  IDB E2E 10a–10c（提交后在 admitting 窗口继续输入 → 迟到确认不清除新草稿），46637814420 全绿。
+  另有"写失败不清空"（IDB 6b）覆盖失败路径。
 - 真实 OS IME 仍是人工矩阵；合成组合事件（Enter 不提交、宽限窗）已由 taino 3a/3b 覆盖。
 - AssetStore 按 asset id 存字节；未做 blob 去重/hash 引用。附件节点不进文档正文（rail 面）。
 - 迁移写路径仍是启动期单写（非事务化"切换读取路径"）；读路径切换以"v2 存在即读 v2"实现。

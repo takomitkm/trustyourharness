@@ -20,9 +20,10 @@
     "3ee045b",
     "3d6badd",
     "818ed0d",
-    "d55b6a9"
+    "d55b6a9",
+    "46844ce"
   ],
   "task_status": "completed",
-  "notes": "Snapshot 携带结构化 content（document 唯一事实）；SubmitWith 按键当刻完整内容；composer-taino-adapter（strong/em 标记、显式降级、空文本不造零宽节点）；IDB 切 V2 信封写 <scope>:v2 + 旧键只读迁移/中断重试/未知版本阻断；AssetStore 字节按 asset id、状态 JSON 无字节、缺 blob 显示缺失。测试：GHA 46605976726 + 46609798578 success（七套 E2E 全过）。偏差：工作提交推送于 Run 目录建立之前，提交信息未带 (Run 20261201T073140Z)——已推送历史未改写。未切宿主：Lexical/React/Desktop（按要求）。",
+  "notes": "Snapshot 携带结构化 content（document 唯一事实）；SubmitWith 按键当刻完整内容；composer-taino-adapter（strong/em 标记、显式降级、空文本不造零宽节点）；IDB 切 V2 信封写 <scope>:v2 + 旧键只读迁移/中断重试/未知版本阻断；AssetStore 字节按 asset id、状态 JSON 无字节、缺 blob 显示缺失。测试：GHA 46605976726 + 46609798578 + 46637814420 success（七套 E2E 全过，含 ?persist=slow 慢确认）。偏差：工作提交推送于 Run 目录建立之前，提交信息未带 (Run 20261201T073140Z)——已推送历史未改写。未切宿主：Lexical/React/Desktop（按要求）。",
   "reconstructed": false
 }
