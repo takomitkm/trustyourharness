@@ -34,10 +34,10 @@
 | 任务 | 状态 | 证据 |
 |---|---|---|
 | 01 | ✅ 已完成（2026-12-01） | 修复 `composer-runtime` dirty 分支只发 Persist；4 回归用例 red-green 闭环；GHA run 46550729990 success；Run 台账 `agent-runs/20261201T004300Z-task01-dispatch-gate/` |
-| 02 | 待执行 | — |
-| 03 | 待执行 | — |
-| 04 | 部分：CI 已补 wasm guest 构建步骤（随 01 提交） | `composer.yml` |
-| 05 | 待执行 | — |
+| 02 | 🔶 核心完成（2026-12-01）：IDB 事务级 CAS（记录带 revision / 只认事务 complete）+ revision 恢复 + 异步 Persisted 回灌；CI 已纳入 idb/network/plugins 三套 E2E；**未做**：两标签页冲突、写失败时"编辑器清空"时机 | GHA 46557841091 success（IDB E2E 7/7）；台账 `agent-runs/20261201T023000Z-task02-03-storage-truth/` |
+| 03 | 🔶 代码完成（2026-12-01）：BridgeCore `with_persist_revision` + WASM 构造带 revision + React `loadRecord`/`cas` 等事务 complete + "重载后再写"E2E；顺带修 wasm-bindgen 版本（0.2.100→0.2.130）与 workflow 相对路径 | GHA 46564547402（复验中）；commit d7e2899/a38327f/cb117d1 |
+| 04 | 🔶 部分（2026-12-01）：新增 `verify.sh` 统一入口（自解析 BASE / 阶段化失败退出 / quick 模式）；CI 补 wasm guest 构建 + 三套 E2E；**未做**：绝对路径的老 build-e2e.sh 尚未退役、隔离目录验证 | `components/chat-composer/verify.sh`、`.github/workflows/composer.yml` |
+| 05 | ✅ 完成（2026-12-01）：新增唯一状态页 `docs/current-status.md`（能力矩阵按验证方式写 + 已知限制单列）；根 README 与 Composer README 改为"当前 vs 历史"分离 | commit a527eeb |
 | 06–08 | 待执行 | — |
 
 ## 01 · 共享 Runtime：提交确认后才派发

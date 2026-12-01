@@ -48,8 +48,20 @@
 
 - composer workflow **46557841091 / 46560194620 success**（七套 E2E 全跑）
 - IDB E2E 7/7 绿（新增"记录带存储 revision"判据）
-- React workflow：wasm-bindgen 版本对齐（0.2.100→0.2.130）后过 wasm 构建；
-  随后暴露 workflow 相对路径错一层（`../../crates` → `../crates`），已修，CI 复验中
+- React workflow **46564547402 success**（14/14）：wasm-bindgen 版本对齐
+  （0.2.100→0.2.130，CLI 必须匹配 crate 版本）、workflow 相对路径错一层
+  （`../../crates`→`../crates`）两处修复后转绿；新判据
+  "重载后可继续提交（未冲突）"+"重载后的提交在轮次结束后到达宿主" 逐条 ✔
+
+### 过程中的三处真发现
+
+1. **IDB CAS 的 expected 不能由调用方传**——同一批里连续两次 persist 会用同一个
+   expected，第二次必冲突。改为写循环自己维护 revision（串行 ⇒ 串行递增）。
+2. **防抖覆盖时旧 job 的 ack 不能丢**——sender 被 drop ⇒ 调用方永远收不到结果 ⇒
+   误判写失败 ⇒ Runtime 暂停。改为覆盖时回灌"已被新快照取代"。
+3. **"重载后可继续提交"的正确判据是 queued 而非 accepted**——恢复的台账里
+   active_turn 仍活跃 ⇒ 新提交按 FM11 排队是**正常业务语义**；任务 03 的验收点是
+   "不因 CAS 冲突失败"（冲突会落 paused/uncertain），不是"立即派发"。
 
 ## 已知问题 / 边界
 

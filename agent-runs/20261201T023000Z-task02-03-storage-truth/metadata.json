@@ -4,8 +4,24 @@
   "created_at_utc": "2026-12-01T02:30:00Z",
   "agent": "ZCode",
   "model": "new-provider/group/group",
-  "tools": ["Bash", "Read", "Write", "Edit", "Skill"],
-  "related_commits": ["d2037ad", "e9a5be2", "6ed61e3", "137e0f5", "d7e2899", "a527eeb", "f1666a0"],
-  "task_status": "in_progress",
-  "notes": "验证场=GitHub Actions（用户 2026-12-01 指令：编译尽量在 action 跑）；本机只做静态检查。CI run：46554599512→46555574729→46556505198→46557841091(composer success) / 46560194620(composer success) / 46560208679→46561929179→46563101569(composer-react)。"
+  "tools": [
+    "Bash",
+    "Read",
+    "Write",
+    "Edit",
+    "Skill"
+  ],
+  "related_commits": [
+    "d2037ad",
+    "e9a5be2",
+    "6ed61e3",
+    "137e0f5",
+    "d7e2899",
+    "a527eeb",
+    "f1666a0",
+    "a38327f",
+    "cb117d1"
+  ],
+  "task_status": "completed",
+  "notes": "任务02 核心完成（GHA 46557841091/46560194620 success，IDB E2E 7/7）；任务03 完成（GHA 46564547402 success，demo2-wasm 14/14）；任务04 部分（verify.sh + CI 补三套 E2E + guest 构建）；任务05 完成（current-status.md + 两个 README 现状/历史分离）。未做：02 的两标签冲突与写失败清空时机、04 的老 build-e2e.sh 退役、06/07/08。"
 }
