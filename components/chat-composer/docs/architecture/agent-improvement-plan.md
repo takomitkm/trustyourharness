@@ -39,7 +39,8 @@
 | 04 | 🔶 部分（2026-12-01）：新增 `verify.sh` 统一入口（自解析 BASE / 阶段化失败退出 / quick 模式 / 阶段标识）；老硬编码路径 build-e2e.sh 退役为包装；CI 补 wasm guest 构建 + 三套 E2E；**未做**：CI 未改用 verify.sh 单一入口、隔离目录无旧产物验证 | `components/chat-composer/verify.sh`、`.github/workflows/composer.yml` |
 | 05 | ✅ 完成（2026-12-01）：新增唯一状态页 `docs/current-status.md`（能力矩阵按验证方式写 + 已知限制单列）；根 README 与 Composer README 改为"当前 vs 历史"分离 | commit 4cc3317 |
 | 06 | 🔶 核心完成（2026-12-01）：`composer-session-store`（Domain↔Persistence 映射 + Legacy 迁移，不伪造缺失元数据）+ 信封先判别头 + V2 Mapper（回执身份校验）+ 手写 Golden fixture（6 测试）；未做：真实旧快照迁移演练、V2 接入运行链 | GHA 46569264276 success |
-| 07–08 | 待执行 | — |
+| 07 | 待执行（依赖 06 的 mapper 接进 taino 主线） | — |
+| 08 | ✅ 设计交付（2026-12-01）：`docs/architecture/run-rollback-design.md`——就地变更+基线快照为默认路径、三方合并处理同行冲突、三条可自动化验收用例；**未实现**（按要求只交设计） | 同上文件 |
 
 ## 01 · 共享 Runtime：提交确认后才派发
 
