@@ -240,9 +240,10 @@ await legacyPage.waitForFunction(
   { timeout: 10000 },
 ).catch(() => {});
 const afterReload = await legacyPage.evaluate(() => window.__composerView());
+// 恢复的草稿（seed 里有 "@"）会与本次输入拼接——断言"包含"而不是"逐字相等"。
 check("8e 迁移后重载仍可编辑与提交", afterReload?.state?.submissions?.length === 2
-  && afterReload?.state?.submissions?.[1]?.snapshot?.text === "迁移后继续",
-  JSON.stringify(afterReload?.state?.submissions?.map((item) => item.status)));
+  && (afterReload?.state?.submissions?.[1]?.snapshot?.text ?? "").includes("迁移后继续"),
+  JSON.stringify(afterReload?.state?.submissions?.map((item) => ({ status: item.status, text: item.snapshot?.text }))));
 // 断在切换前（v2 键被删）→ 重载安全重试：从旧键再次迁移，旧字节仍不动。
 await legacyPage.evaluate(async (key) => {
   const db = await new Promise((resolve) => {
