@@ -75,6 +75,15 @@
    第一次 dispatch 发生在回填之前 ⇒ persist 时取句柄拿到 None ⇒ **回灌永久丢失**
    （admitting 卡死 → 后续 Submit 全被拒）。修法：句柄改在**异步任务内部**取，
    并有限次短等待兜底。
+
+### 归属与就绪条件（2026-12-01 追加）
+
+- **共同作者**：由 Aider/agent-improve Markdown 派生的 8 个文档提交按用户要求
+  追加 `Co-authored-by: OPaimon <62583707+OPaimon@users.noreply.github.com>`
+  （历史重写，`range-diff` 36 对提交对拍确认零内容变化）；后续执行提交不加。
+- **E2E 就绪条件修正**：异步落盘后"submissions 数量达到 N"不再蕴含"已派发"——
+  attach case4 / menu case6 / attach case5 三处就绪条件从"等数量"改为"等 accepted 状态"。
+  这是"测试的就绪条件必须盯被测行为"的又一实例。
 6. **事件循环句柄槽从未被回填（第三处，也是最隐蔽的）**：`events_slot_hook` 声明后
    从未使用 → `Rc<RefCell<Option<Coroutine>>>` 恒为 `None` ⇒ `schedule_timeout`
    与 persist 回灌**双双静默失效**（超时从未真正触发过，只是恰好没有判据依赖它）。
