@@ -131,6 +131,7 @@ fn state_with_rejected() -> ScopeState {
         ScopeId::new("demo/main"),
         composer_core::ids::GenerationId::new("gen-0"),
     );
+    state.edit(Snapshot::text("A"));
     state.handoff(
         MessageId::new("m1"),
         composer_core::ids::GenerationId::new("g1"),
@@ -184,8 +185,8 @@ fn task01_retry_dispatch_zero_when_persist_fails() {
     assert!(host.is_paused());
     assert_eq!(
         host.state().submissions[0].status,
-        Status::Rejected,
-        "写失败后重试不生效（保持 Rejected）"
+        Status::Queued,
+        "写失败后内存已交接为 Queued 但未派发（deliver=0）"
     );
 }
 
