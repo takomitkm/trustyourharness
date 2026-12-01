@@ -170,11 +170,20 @@ async fn cas(key: &str, json: &str, expected_revision: u64) -> bool {
         return false;
     };
     let (complete_tx, complete_rx) = oneshot::channel::<bool>();
+    // complete/abort 是两个互斥回调，但 Sender 只能 move 一次——
+    // 用 Rc<RefCell> 共享，先到者 send、后到者 no-op。
+    let sender = std::rc::Rc::new(std::cell::RefCell::new(Some(complete_tx)));
+    let sender_complete = sender.clone();
     let on_complete = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
-        let _ = complete_tx.send(true);
+        if let Some(tx) = sender_complete.borrow_mut().take() {
+            let _ = tx.send(true);
+        }
     });
+    let sender_abort = sender.clone();
     let on_abort = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
-        let _ = complete_tx.send(false);
+        if let Some(tx) = sender_abort.borrow_mut().take() {
+            let _ = tx.send(false);
+        }
     });
     tx.set_oncomplete(Some(on_complete.as_ref().unchecked_ref()));
     tx.set_onabort(Some(on_abort.as_ref().unchecked_ref()));
