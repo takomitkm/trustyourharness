@@ -1,15 +1,16 @@
-//! E3c：Rust 主线的 IndexedDB 持久化（计划书 §8.3 / Phase 5 验收语义在 taino 线落地）。
+//! E3c→任务02：Rust 主线的 IndexedDB 持久化（事务级 CAS）。
 //!
-//! 架构（D011 决定 2 的「平台适配层」口）：
-//! - Runtime 发 `Effect::Persist` → host 的 executor 同步受理（Runtime 流程不变）；
-//! - executor 调 `request_put`（防抖串行写循环）异步落 IDB（scope 键、整本 state JSON）；
-//! - 启动时协程先 await 读 IDB → 有记录则 `restore_from_persisted`（FM09）。
+//! 任务 02 升级：
+//! - 存储记录从"裸 state JSON 字符串"改为 `{ revision, state }`；
+//! - 写必须在一个 `readwrite` 事务内完成 compare + put，只在事务 `complete` 后
+//!   回 `true`；abort / 请求错误 / CAS 不匹配回 `false`（调用方据此回灌
+//!   `Persisted { ok: false }`）。
+//! - 防抖串行写循环保留（E3c 实录：并发 put 会停在按键中间态）；循环内把
+//!   每个 job 的结果通过 oneshot 回传，调用方可以等待。
 //!
-//! 实现注记：IDB 回调用 `Closure::once` + oneshot 驱动——`Closure<dyn FnMut>` 会让
-//! `tx.send(...)`（消耗 Sender）无法编译为 FnMut（E3c 实录）；`setTimeout` 轮询的
-//! JsFuture await 在 spawn_local 下卡死（setTimeout 回调未触发，同一实录）。
-//! 诚实边界：写失败只 console.error（演示面不回 Persisted{ok:false}——暂停/恢复链
-//! 属宿主持久化管线的完整面）；CAS 面记录 revision 但单客户端语义。
+//! 实现注记：IDB 回调用 `Closure::once` + oneshot（Closure<dyn FnMut> 下
+//! `tx.send` 消耗 Sender 无法编译为 FnMut，E3c 实录）；`setTimeout` 轮询在
+//! spawn_local 下卡死（同实录）。
 
 use futures::channel::oneshot;
 use wasm_bindgen::prelude::JsValue;
@@ -18,17 +19,85 @@ use wasm_bindgen::JsCast;
 const DB_NAME: &str = "composer-rust-state";
 const STORE: &str = "scope";
 
+/// 存储记录：`revision` 是存储 revision（与领域 revision 分开）；`state` 是 ScopeState JSON。
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredScope {
+    pub revision: u64,
+    pub state: String,
+}
+
 thread_local! {
-    /// 待写快照（最新覆盖旧值）+ 写循环运行旗标：每键 Edit 都触发 persist，
-    /// 并发 put 的 IDB 事务提交顺序不定（E3c 实录：记录停在按键中间态）——
-    /// 串行写循环保证最终态 = 最新快照。
-    static PENDING: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+    /// 待写快照（最新覆盖旧值）+ 写循环运行旗标。
+    static PENDING: std::cell::RefCell<Option<(String, String, u64, Option<oneshot::Sender<bool>>)>> =
+        const { std::cell::RefCell::new(None) };
     static WRITER_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// 请求持久化（幂等防抖）：记下最新快照，常驻写循环串行落库。
-pub fn request_put(key: &str, json: &str) {
-    PENDING.with(|cell| *cell.borrow_mut() = Some((key.to_string(), json.to_string())));
+/// 读记录（含 revision）。
+pub async fn get_record(key: &str) -> Option<StoredScope> {
+    let db = open_db().await?;
+    let tx = db
+        .transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readonly)
+        .ok()?;
+    let store = tx.object_store(STORE).ok()?;
+    let request = store.get(&JsValue::from_str(key)).ok()?;
+    let (tx_res, rx) = oneshot::channel::<Option<JsValue>>();
+    let onsuccess = wasm_bindgen::closure::Closure::once(move |ev: web_sys::Event| {
+        let value = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::IdbRequest>().ok())
+            .and_then(|req| req.result().ok());
+        let _ = tx_res.send(value);
+    });
+    request.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
+    onsuccess.forget();
+    let value = rx.await.ok().flatten()?;
+    // 兼容旧格式：纯字符串 = revision 0。
+    if let Some(state) = value.as_string() {
+        return Some(StoredScope { revision: 0, state });
+    }
+    parse_record(&value)
+}
+
+fn parse_record(value: &JsValue) -> Option<StoredScope> {
+    let obj = value.dyn_ref::<js_sys::Object>()?;
+    let revision = js_sys::Reflect::get(obj, &JsValue::from_str("revision"))
+        .ok()?
+        .as_f64()? as u64;
+    let state = js_sys::Reflect::get(obj, &JsValue::from_str("state"))
+        .ok()?
+        .as_string()?;
+    Some(StoredScope { revision, state })
+}
+
+fn make_record(revision: u64, state: &str) -> JsValue {
+    let obj = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&obj, &JsValue::from_str("revision"), &JsValue::from_f64(revision as f64));
+    let _ = js_sys::Reflect::set(&obj, &JsValue::from_str("state"), &JsValue::from_str(state));
+    obj.into()
+}
+
+/// 兼容旧调用方：只读 state 字符串。
+pub async fn get(key: &str) -> Option<String> {
+    get_record(key).await.map(|r| r.state)
+}
+
+/// 请求持久化：记下最新快照 + expected revision，常驻写循环串行 CAS 落库。
+/// 返回 oneshot：写事务 complete → true；abort / 请求错误 / CAS 不匹配 → false。
+pub fn request_cas(
+    key: &str,
+    json: &str,
+    expected_revision: u64,
+) -> oneshot::Receiver<bool> {
+    let (done_tx, done_rx) = oneshot::channel::<bool>();
+    PENDING.with(|cell| {
+        *cell.borrow_mut() = Some((
+            key.to_string(),
+            json.to_string(),
+            expected_revision,
+            Some(done_tx),
+        ));
+    });
     let already = WRITER_RUNNING.with(|cell| {
         if cell.get() {
             true
@@ -37,22 +106,92 @@ pub fn request_put(key: &str, json: &str) {
             false
         }
     });
-    if already {
-        return;
+    if !already {
+        wasm_bindgen_futures::spawn_local(async move {
+            loop {
+                let job = PENDING.with(|cell| cell.borrow_mut().take());
+                let Some((key, json, expected, done)) = job else {
+                    WRITER_RUNNING.with(|cell| cell.set(false));
+                    return;
+                };
+                let ok = cas(&key, &json, expected).await;
+                if let Some(done) = done {
+                    let _ = done.send(ok);
+                }
+            }
+        });
     }
-    wasm_bindgen_futures::spawn_local(async move {
-        loop {
-            let job = PENDING.with(|cell| cell.borrow_mut().take());
-            let Some((key, json)) = job else {
-                WRITER_RUNNING.with(|cell| cell.set(false));
-                return;
-            };
-            put(&key, &json).await;
-        }
-    });
+    done_rx
 }
 
-/// 打开（或创建）数据库与对象仓库：onsuccess 回调 + oneshot 驱动。
+/// 兼容旧调用方：fire-and-forget（revision=0 期望，不关心结果）。
+pub fn request_put(key: &str, json: &str) {
+    let _ = request_cas(key, json, 0);
+}
+
+/// 在一个 readwrite 事务内 compare + put；只在事务 complete 后返回 true。
+async fn cas(key: &str, json: &str, expected_revision: u64) -> bool {
+    let Some(db) = open_db().await else {
+        return false;
+    };
+    let Ok(tx) = db.transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite) else {
+        return false;
+    };
+    let Ok(store) = tx.object_store(STORE) else {
+        return false;
+    };
+    let Ok(get_req) = store.get(&JsValue::from_str(key)) else {
+        return false;
+    };
+    let (got_tx, got_rx) = oneshot::channel::<Option<JsValue>>();
+    let on_get = wasm_bindgen::closure::Closure::once(move |ev: web_sys::Event| {
+        let value = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::IdbRequest>().ok())
+            .and_then(|req| req.result().ok());
+        let _ = got_tx.send(value);
+    });
+    get_req.set_onsuccess(Some(on_get.as_ref().unchecked_ref()));
+    on_get.forget();
+    let current = got_rx.await.ok().flatten();
+    let current_revision = current
+        .as_ref()
+        .and_then(parse_record)
+        .map(|r| r.revision)
+        .unwrap_or(0);
+    if current_revision != expected_revision {
+        let _ = tx.abort();
+        return false;
+    }
+
+    let value = make_record(expected_revision + 1, json);
+    let Ok(put_req) = store.put_with_key(&value, &JsValue::from_str(key)) else {
+        let _ = tx.abort();
+        return false;
+    };
+    let (complete_tx, complete_rx) = oneshot::channel::<bool>();
+    let on_complete = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
+        let _ = complete_tx.send(true);
+    });
+    let on_abort = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
+        let _ = complete_tx.send(false);
+    });
+    tx.set_oncomplete(Some(on_complete.as_ref().unchecked_ref()));
+    tx.set_onabort(Some(on_abort.as_ref().unchecked_ref()));
+    on_complete.forget();
+    on_abort.forget();
+    // put 级错误也要 abort（否则请求失败但事务仍 complete）。
+    let put_abort = tx.clone();
+    let on_put_error = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
+        let _ = put_abort.abort();
+    });
+    put_req.set_onerror(Some(on_put_error.as_ref().unchecked_ref()));
+    on_put_error.forget();
+
+    complete_rx.await.unwrap_or(false)
+}
+
+/// 打开（或创建）数据库与对象仓库。
 async fn open_db() -> Option<web_sys::IdbDatabase> {
     let window = web_sys::window()?;
     let factory: web_sys::IdbFactory = window.indexed_db().ok()??;
@@ -71,7 +210,7 @@ async fn open_db() -> Option<web_sys::IdbDatabase> {
         },
     );
     request.set_onupgradeneeded(Some(onupgradeneeded.as_ref().unchecked_ref()));
-    std::mem::forget(onupgradeneeded); // 应用生命周期与 DB 一致
+    std::mem::forget(onupgradeneeded);
     let onsuccess = wasm_bindgen::closure::Closure::once(move |ev: web_sys::Event| {
         let db = ev
             .target()
@@ -79,47 +218,6 @@ async fn open_db() -> Option<web_sys::IdbDatabase> {
             .and_then(|req| req.result().ok())
             .and_then(|v| v.dyn_into::<web_sys::IdbDatabase>().ok());
         let _ = tx.send(db);
-    });
-    request.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
-    onsuccess.forget();
-    rx.await.ok().flatten()
-}
-
-/// put(key, json_value)——覆盖写（fire-and-forget；错误只 console.error）。
-async fn put(key: &str, json: &str) -> Option<()> {
-    let db = open_db().await?;
-    let tx = db
-        .transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readwrite)
-        .ok()?;
-    let store = tx.object_store(STORE).ok()?;
-    let request = store
-        .put_with_key(&JsValue::from_str(json), &JsValue::from_str(key))
-        .ok()?;
-    let (tx_done, rx) = oneshot::channel::<Option<()>>();
-    let onsuccess = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
-        let _ = tx_done.send(Some(()));
-    });
-    request.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
-    onsuccess.forget();
-    rx.await.ok().flatten()
-}
-
-/// get(key) → Option<json>。
-pub async fn get(key: &str) -> Option<String> {
-    let db = open_db().await?;
-    let tx = db
-        .transaction_with_str_and_mode(STORE, web_sys::IdbTransactionMode::Readonly)
-        .ok()?;
-    let store = tx.object_store(STORE).ok()?;
-    let request = store.get(&JsValue::from_str(key)).ok()?;
-    let (tx_res, rx) = oneshot::channel::<Option<String>>();
-    let onsuccess = wasm_bindgen::closure::Closure::once(move |ev: web_sys::Event| {
-        let value = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::IdbRequest>().ok())
-            .and_then(|req| req.result().ok())
-            .and_then(|v| v.as_string());
-        let _ = tx_res.send(value);
     });
     request.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
     onsuccess.forget();

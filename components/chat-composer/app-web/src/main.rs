@@ -258,14 +258,31 @@ struct LoopbackExecutor {
     scenario: String,
     /// 协程句柄槽：use_coroutine 返回后回填（鸡生蛋——executor 在协程内构造）。
     events_slot: Rc<std::cell::RefCell<Option<Coroutine<AppEvent>>>>,
+    /// 存储 revision（任务 02：与领域 revision 分开；从 IDB 恢复时初始化）。
+    store_revision: Rc<std::cell::Cell<u64>>,
 }
 
 impl EffectExecutor for LoopbackExecutor {
     fn persist(&mut self, state: &ScopeState) -> bool {
+        // 任务 02：真落盘以 IndexedDB 事务结果为准。同步 trait 不能等待异步结果，
+        // 所以这里只"受理"，事务 complete/abort 后经 events_slot 回灌 Persisted{ok}。
+        // 任务 01 已保证派发在 Persisted{ok:true} 之后——写失败不会派发。
         #[cfg(target_arch = "wasm32")]
         {
             let json = serde_json::to_string(state).expect("ledger serializes");
-            idb::request_put(&self.scope.clone(), &json);
+            let expected = self.store_revision.get();
+            let done = idb::request_cas(&self.scope.clone(), &json, expected);
+            let store_revision = self.store_revision.clone();
+            let events = self.events_slot.borrow().clone();
+            if let Some(events) = events {
+                wasm_bindgen_futures::spawn_local(async move {
+                    let ok = done.await.unwrap_or(false);
+                    if ok {
+                        store_revision.set(expected + 1);
+                    }
+                    events.send(AppEvent::Runtime(Event::Persisted { ok }));
+                });
+            }
         }
         let _ = (state, &self.scope);
         true
@@ -566,22 +583,29 @@ fn app() -> Element {
         let events_slot_for_exec = events_slot.clone();
         let events_slot_hook = events_slot.clone();
         async move {
-        // E3c FM09：先读 IDB——有持久化记录则恢复（sending→uncertain 等 Runtime 语义），
-        // 无则全新台账。
+        // E3c FM09 → 任务 02：读整条记录（state + store revision）。
+        // 坏记录不静默当首次启动：记 error 后保留记录、全新台账从 revision+1 起写，
+        // 避免下次启动再覆盖同一坏字节（"读失败不覆盖旧字节"）。
         #[cfg(target_arch = "wasm32")]
-        let persisted = idb::get(&session_scope).await.and_then(|json| {
-            serde_json::from_str::<ScopeState>(&json)
-                .map_err(|e| web_sys::console::error_1(&format!("idb restore parse: {e}").into()))
-                .ok()
-        });
+        let (persisted, restored_revision) = match idb::get_record(&session_scope).await {
+            Some(record) => match serde_json::from_str::<ScopeState>(&record.state) {
+                Ok(state) => (Some(state), record.revision),
+                Err(e) => {
+                    web_sys::console::error_1(&format!("idb restore parse: {e}").into());
+                    (None, record.revision.saturating_add(1))
+                }
+            },
+            None => (None, 0),
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        let persisted: Option<ScopeState> = None;
+        let (persisted, restored_revision): (Option<ScopeState>, u64) = (None, 0);
         let scope_state = persisted.unwrap_or_else(|| {
             ScopeState::new(
                 ScopeId::new(session_scope.clone()),
                 GenerationId::new("gen-0"),
             )
         });
+        let store_revision = Rc::new(std::cell::Cell::new(restored_revision));
         let mut host = ComposerHost::new(
             RuntimeConfig {
                 scope: ScopeId::new(session_scope.clone()),
@@ -592,6 +616,7 @@ fn app() -> Element {
                 scope: session_scope.clone(),
                 scenario: delivery_scenario.clone(),
                 events_slot: events_slot_for_exec,
+                store_revision: store_revision.clone(),
             },
             PlatformClock,
             PlatformIds(0),
