@@ -28,7 +28,7 @@
                     "type": "text",
                     "node_id": "n0:t0",
                     "text": "你好 Bridge",
-                    "marks": []
+                    "marks": ["bold"]
                   }
                 ]
               }
