@@ -5,7 +5,7 @@
   "agent": "ZCode",
   "model": "new-provider/group/group",
   "tools": ["Bash", "Read", "Write", "Edit", "Skill"],
-  "related_commits": ["1f6b8fc", "11e3726", "5c8b2a7", "ace3c14"],
+  "related_commits": ["ababc78", "73a53d4", "56a00af", "9cc3be8"],
   "task_status": "completed",
   "notes": "失效模式清单驱动（writing-tests）；CI run 46547470572→46549059205→46549804904→46550729990 逐轮收敛；最终 46550729990 success；revert-fix 红校准通过；本机只做静态检查，编译/测试全走 GitHub Actions（composer.yml workspace tests）。"
 }

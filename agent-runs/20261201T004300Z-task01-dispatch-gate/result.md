@@ -20,7 +20,7 @@
 - **红（未修复代码）**：校机 `cargo test -p composer-host --test task01_dispatch_gate`
   → 4/4 失败（早期版本）；修好测试夹具后 2/2 失效模式用例在 revert-check 分支上红
   （`end_turn_dispatch_zero` / `retry_dispatch_zero` FAILED，成功路径 2 个绿）。
-- **绿（修复后）**：GitHub Actions run **46550729990**（headSha=ace3c14）`conclusion: success`，
+- **绿（修复后）**：GitHub Actions run **46550729990**（headSha=9cc3be8）`conclusion: success`，
   `Workspace Rust tests` 步骤绿，四个 task01 用例逐条 `ok`。
 - **revert-fix 校准**：临时分支回退修复→校机跑同一套件→2 个写失败用例红，
   恢复修复→GHA 全绿。红绿闭环成立。
