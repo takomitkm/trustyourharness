@@ -5,7 +5,7 @@ use composer_core::ids::{
     AttemptId, Delivery, DeliveryResult, GenerationId, MessageId, Receipt, ScopeId, Status, TurnId,
 };
 use composer_core::state::{ScopeState, Snapshot};
-use composer_host::{ComposerHost, EffectExecutor};
+use composer_host::{ComposerHost, EffectExecutor, PersistOutcome};
 use composer_runtime::{Event, RuntimeConfig};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -67,9 +67,10 @@ impl LoopbackExecutor {
 }
 
 impl EffectExecutor for LoopbackExecutor {
-    fn persist(&mut self, state: &ScopeState) -> bool {
+    fn persist(&mut self, state: &ScopeState) -> PersistOutcome {
         self.persists.push(state.clone());
-        self.persist_ok
+        // 同步测试宿主：结果立即已知（真实异步宿主走 Deferred）。
+        PersistOutcome::Immediate(self.persist_ok)
     }
     fn deliver(
         &mut self,

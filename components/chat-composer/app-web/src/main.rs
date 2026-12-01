@@ -23,7 +23,7 @@ use composer_core::ids::{
     AttemptId, Delivery, DeliveryResult, GenerationId, MessageId, Receipt, ScopeId, Status, TurnId,
 };
 use composer_core::state::{ScopeState, Snapshot};
-use composer_host::{ComposerHost, EffectExecutor};
+use composer_host::{ComposerHost, EffectExecutor, PersistOutcome};
 use composer_keynav::{decide_enter, EnterDecisionInput};
 use attachment_tools::AttachmentToolsPlugin;
 use file_completion::FileCompletionPlugin;
@@ -261,10 +261,12 @@ struct LoopbackExecutor {
 }
 
 impl EffectExecutor for LoopbackExecutor {
-    fn persist(&mut self, state: &ScopeState) -> bool {
+    fn persist(&mut self, state: &ScopeState) -> PersistOutcome {
         // 任务 02：真落盘以 IndexedDB 事务结果为准。同步 trait 不能等待异步结果，
-        // 所以这里只"受理"，事务 complete/abort 后经 events_slot 回灌 Persisted{ok}。
-        // 任务 01 已保证派发在 Persisted{ok:true} 之后——写失败不会派发。
+        // 所以这里只"受理"（Deferred），事务 complete/abort 后经 events_slot 回灌
+        // Persisted{ok}。**回 Deferred 是关键**：若回 Immediate(true)，Host 会立刻
+        // 注入 Persisted{ok:true}，派发就抢在写完成之前——写失败也无从得知
+        // （任务 01 的闸门在 Web 侧被绕过，2026-12-01 实录）。
         #[cfg(target_arch = "wasm32")]
         {
             let json = serde_json::to_string(state).expect("ledger serializes");
@@ -276,9 +278,14 @@ impl EffectExecutor for LoopbackExecutor {
                     events.send(AppEvent::Runtime(Event::Persisted { ok }));
                 });
             }
+            PersistOutcome::Deferred
         }
-        let _ = (state, &self.scope);
-        true
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // 非 wasm（desktop 构建）无 IDB：内存面即时成功。
+            let _ = (state, &self.scope);
+            PersistOutcome::Immediate(true)
+        }
     }
 
     fn deliver(

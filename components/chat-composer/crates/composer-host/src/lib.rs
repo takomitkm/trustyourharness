@@ -15,10 +15,27 @@ use composer_core::ids::{AttemptId, Delivery, DeliveryResult, MessageId, TurnId}
 use composer_core::state::ScopeState;
 use composer_runtime::{Clock, Effect, Event, IdGen, Runtime, RuntimeConfig};
 
+/// 落盘结果：同步已知，或由宿主稍后回灌。
+///
+/// **为什么需要 Deferred**：真实宿主的落盘是异步的（IndexedDB 事务 / HTTP），
+/// 同步 trait 无法 await。若此时仍返回 `Immediate(true)`，Host 会立刻注入
+/// `Persisted { ok: true }`——**派发就发生在写完成之前**，写失败也无从得知
+/// （2026-12-01 CI 实录：任务 01 的闸门在 Web 侧被绕过）。
+/// `Deferred` 的语义是："我已受理，结果稍后由宿主经事件通道回灌
+/// `Event::Persisted { ok }`"——在此之前引擎不得认为已落盘、不得派发。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistOutcome {
+    /// 同步结果已知。
+    Immediate(bool),
+    /// 结果稍后由宿主回灌（宿主负责送达 `Event::Persisted { ok }`）。
+    Deferred,
+}
+
 /// 宿主效果执行器：Runtime 只发动作，执行与重试纪律全在宿主侧（不许自行重试）。
 pub trait EffectExecutor {
-    /// 把整个 scope 原子落盘（CAS：实现方对照 revision）。false = 冲突/失败 → FM14 暂停。
-    fn persist(&mut self, state: &ScopeState) -> bool;
+    /// 把整个 scope 原子落盘（CAS：实现方对照 revision）。
+    /// 同步宿主回 `Immediate(ok)`；异步宿主回 `Deferred` 并负责回灌结果。
+    fn persist(&mut self, state: &ScopeState) -> PersistOutcome;
     /// 派发一次投递。无论成败都回 [`DeliveryResult`]（错误在平台侧转 Uncertain）。
     fn deliver(
         &mut self,
@@ -99,8 +116,11 @@ impl<E: EffectExecutor, C: Clock, I: IdGen> ComposerHost<E, C, I> {
             for effect in effects {
                 match effect {
                     Effect::Persist(state) => {
-                        let ok = self.executor.persist(&state);
-                        follow_ups.push(Event::Persisted { ok });
+                        // Deferred：宿主稍后回灌 Persisted{ok}——此处**不得**注入回执，
+                        // 否则派发会抢在写完成之前（写失败也无从得知）。
+                        if let PersistOutcome::Immediate(ok) = self.executor.persist(&state) {
+                            follow_ups.push(Event::Persisted { ok });
+                        }
                     }
                     Effect::Deliver { id, attempt, delivery, turn } => {
                         let result =

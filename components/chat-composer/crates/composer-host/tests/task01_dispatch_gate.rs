@@ -17,7 +17,7 @@
 
 use composer_core::ids::{AttemptId, Delivery, DeliveryResult, MessageId, Receipt, ScopeId, Status, TurnId};
 use composer_core::state::{ScopeState, Snapshot};
-use composer_host::{ComposerHost, EffectExecutor};
+use composer_host::{ComposerHost, EffectExecutor, PersistOutcome};
 use composer_runtime::{Clock, Event, IdGen, RuntimeConfig};
 use std::cell::RefCell;
 
@@ -45,8 +45,9 @@ impl FailingPersistExecutor {
 }
 
 impl EffectExecutor for FailingPersistExecutor {
-    fn persist(&mut self, _state: &ScopeState) -> bool {
-        self.persist_ok
+    fn persist(&mut self, _state: &ScopeState) -> PersistOutcome {
+        // 同步测试宿主：结果立即已知（真实异步宿主走 Deferred）。
+        PersistOutcome::Immediate(self.persist_ok)
     }
 
     fn deliver(
@@ -225,5 +226,110 @@ fn task01_retry_dispatch_exactly_once_when_persist_succeeds() {
         host.state().submissions[0].status,
         Status::Accepted,
         "重试后宿主立即回执接纳：全链正确终态为 Accepted"
+    );
+}
+
+
+// —— Deferred 语义（真实异步宿主：IndexedDB 事务）——
+
+/// 模拟真实异步宿主：persist 只"受理"（Deferred），结果由宿主稍后回灌。
+#[derive(Clone)]
+struct DeferredPersistExecutor {
+    /// 已受理的落盘次数（宿主收到 Persist effect 的次数）。
+    accepted: std::cell::Cell<u32>,
+    deliver_count: std::cell::Cell<u32>,
+}
+
+impl DeferredPersistExecutor {
+    fn new() -> Self {
+        DeferredPersistExecutor {
+            accepted: std::cell::Cell::new(0),
+            deliver_count: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl EffectExecutor for DeferredPersistExecutor {
+    fn persist(&mut self, _state: &ScopeState) -> PersistOutcome {
+        self.accepted.set(self.accepted.get() + 1);
+        PersistOutcome::Deferred
+    }
+
+    fn deliver(
+        &mut self,
+        id: &MessageId,
+        _attempt: &AttemptId,
+        _delivery: Delivery,
+        _turn: Option<&TurnId>,
+    ) -> DeliveryResult {
+        self.deliver_count.set(self.deliver_count.get() + 1);
+        DeliveryResult::Accepted {
+            receipt: Receipt {
+                id: id.clone(),
+                scope: ScopeId::new("demo/main"),
+                turn: TurnId::new("turn-1"),
+            },
+        }
+    }
+
+    fn schedule_timeout(&mut self, _id: &MessageId, _attempt: &AttemptId, _deadline_ms: u64) {}
+    fn cancel_timeout(&mut self, _id: &MessageId, _attempt: &AttemptId) {}
+}
+
+/// Deferred 宿主：受理后**不**回灌 → 不得派发（回灌前引擎不知道落盘结果）。
+#[test]
+fn task01_deferred_host_does_not_dispatch_before_persisted_ack() {
+    let clock = FixedClock(RefCell::new(100));
+    let ids = SeqIds(RefCell::new(0));
+    let mut host = ComposerHost::new(
+        config(),
+        ScopeState::new(ScopeId::new("demo/main"), composer_core::ids::GenerationId::new("gen-0")),
+        DeferredPersistExecutor::new(),
+        clock,
+        ids,
+    );
+    host.dispatch(Event::Edit {
+        snapshot: Snapshot::text("A"),
+    });
+    host.dispatch(Event::Submit);
+    // 宿主已受理落盘，但尚未回灌结果。
+    assert_eq!(host.executor_mut().accepted.get(), 1, "落盘已受理");
+    assert_eq!(
+        host.executor_mut().deliver_count.get(),
+        0,
+        "Deferred 未回灌前不得派发（写结果未知）"
+    );
+    // 回灌失败 → 仍不得派发。
+    host.dispatch(Event::Persisted { ok: false });
+    assert_eq!(
+        host.executor_mut().deliver_count.get(),
+        0,
+        "落盘失败不得派发"
+    );
+    assert!(host.is_paused(), "落盘失败暂停（FM14）");
+}
+
+/// Deferred 宿主：回灌成功 → 才派发（恰好一次）。
+#[test]
+fn task01_deferred_host_dispatches_once_after_success_ack() {
+    let clock = FixedClock(RefCell::new(100));
+    let ids = SeqIds(RefCell::new(0));
+    let mut host = ComposerHost::new(
+        config(),
+        ScopeState::new(ScopeId::new("demo/main"), composer_core::ids::GenerationId::new("gen-0")),
+        DeferredPersistExecutor::new(),
+        clock,
+        ids,
+    );
+    host.dispatch(Event::Edit {
+        snapshot: Snapshot::text("A"),
+    });
+    host.dispatch(Event::Submit);
+    assert_eq!(host.executor_mut().deliver_count.get(), 0);
+    host.dispatch(Event::Persisted { ok: true });
+    assert_eq!(
+        host.executor_mut().deliver_count.get(),
+        1,
+        "落盘确认后派发恰好一次"
     );
 }
