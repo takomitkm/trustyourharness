@@ -1,0 +1,60 @@
+# Run 结果报告：任务 02/03/04/05 — 真落盘与现状分离
+
+## 做了什么
+
+### 任务 02 · Dioxus Web：事务级 CAS 与可见恢复（核心完成）
+
+- **存储记录形状**：`{ revision, state }`（旧格式裸字符串仍可读，向后兼容）
+- **写路径**：一个 `readwrite` 事务内 compare + put，**只在事务 `complete` 后**回 true；
+  abort / 请求错误 / CAS 不匹配回 false
+- **revision 归属**：写循环自己维护（串行 ⇒ 天然串行递增），调用方不传 expected
+  ——踩过坑：调用方传 expected 时，同一批里连续两次 persist 用同一个 expected，
+  第二次必冲突（这是本轮抓到的真 bug）
+- **防抖覆盖的 ack 不丢**：被新快照覆盖的旧 job，其 sender **必须回灌**
+  （旧 job 被 drop → 调用方永远收不到结果 → 误判写失败 → Runtime 暂停）——第二个真 bug
+- **异步回灌**：`LoopbackExecutor::persist` 同步 trait 不能等异步 → 只"受理"，
+  事务结果经 `events_slot` 回灌 `Event::Persisted { ok }`（任务 01 已保证派发在
+  `Persisted{ok:true}` 之后 ⇒ 写失败不派发）
+- **恢复带 revision**：读整条记录，坏记录报错但**不覆盖原字节**
+- **E2E 判据同步**：`taino-idb-e2e.mjs` 从"裸字符串记录"改为"{revision, state}"，
+  新增"记录带存储 revision"判据
+
+### 任务 03 · React WASM：revision 恢复（代码完成，CI 验证中）
+
+- `BridgeCore::with_persist_revision`（保留原 `new` 兼容既有调用方）
+- WASM 构造入口加 `persist_revision: Option<u32>`（JS 侧补 `undefined`）
+- `persist.ts`：`loadRecord()` 返 `{state, revision}`；`cas()` 改为
+  **只在事务 complete 时 resolve(true)**，CAS 不匹配 → abort → false
+- `WasmEngine.initialize` 用 `loadRecord` 恢复 revision 并传入构造
+- `demo2-wasm.mjs` 新增"重载后可继续提交"+"重载后的提交到达宿主"判据
+- 顺带修 React workflow 的 `node-version: 22` → 24（package.json 声明 `>=24`）
+
+### 任务 04 · 构建入口（部分）
+
+- 新增 `components/chat-composer/verify.sh`：从**脚本自身路径**解析 BASE，
+  阶段化失败（非零退出 + 指明阶段），支持 `quick`/`build`/`e2e` 模式
+- CI 补：wasm guest 构建步骤（在 workspace tests 之前，否则 carrier 测试 6 红）
+- CI 补：taino-idb / taino-network / taino-plugins 三套 E2E（原清单只有四套）
+
+### 任务 05 · README 现状与历史分开
+
+- 新增 `components/chat-composer/docs/current-status.md`：**唯一状态页**
+  （能力矩阵按"验证方式"写，不写死的支持/不支持；已知限制单列）
+- 根 README：从 3 行想法改为"当前交付 + 长期方向 + 指向状态页/任务集/运行台账"
+- Composer README：删掉"当前状态仅存活于页面内存"（E3c 后已接 IDB）、
+  去掉会过时的用例数、加状态页指针
+
+## 测试结果（全部 GitHub Actions；本机只做静态检查）
+
+- composer workflow **46557841091 / 46560194620 success**（七套 E2E 全跑）
+- IDB E2E 7/7 绿（新增"记录带存储 revision"判据）
+- React workflow：wasm-bindgen 版本对齐（0.2.100→0.2.130）后过 wasm 构建；
+  随后暴露 workflow 相对路径错一层（`../../crates` → `../crates`），已修，CI 复验中
+
+## 已知问题 / 边界
+
+- 任务 02 的"两标签页冲突"与"写失败时编辑器清空时机"**未做**：
+  前者需要多 context E2E，后者要改"清空"触发条件（当前按交接成功清空，
+  写失败时交接已发生 → 编辑器已清空，不符 02 完成标准第 4 条）
+- 任务 08（Run 回滚设计）未做
+- 真实 OS IME 矩阵仍为人工面

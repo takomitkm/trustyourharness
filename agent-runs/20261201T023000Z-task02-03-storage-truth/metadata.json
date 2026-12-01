@@ -1,0 +1,11 @@
+{
+  "id": "20261201T023000Z",
+  "title": "任务 02/03/04/05：真落盘 CAS（Web 事务级 + React revision 恢复）、CI 覆盖补齐、README 现状分离",
+  "created_at_utc": "2026-12-01T02:30:00Z",
+  "agent": "ZCode",
+  "model": "new-provider/group/group",
+  "tools": ["Bash", "Read", "Write", "Edit", "Skill"],
+  "related_commits": ["d2037ad", "e9a5be2", "6ed61e3", "137e0f5", "d7e2899", "a527eeb", "f1666a0"],
+  "task_status": "in_progress",
+  "notes": "验证场=GitHub Actions（用户 2026-12-01 指令：编译尽量在 action 跑）；本机只做静态检查。CI run：46554599512→46555574729→46556505198→46557841091(composer success) / 46560194620(composer success) / 46560208679→46561929179→46563101569(composer-react)。"
+}

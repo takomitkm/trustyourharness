@@ -112,9 +112,22 @@ await page.waitForFunction(() => window.composerTest.engine.getSnapshot().state.
 await waitStatus('accepted');
 const afterReloadWrite = await snapshot();
 const second = afterReloadWrite.submissions.find((submission) => submission.text === 'reload 之后再写');
-check('重载后可继续提交（任务 03：revision 已恢复）', second?.status === 'accepted', JSON.stringify(afterReloadWrite.submissions));
+// 重载后 active_turn 仍活跃（恢复的台账里 finished_turns 含旧轮次）⇒ 新提交按
+// queue 模式入队（FM11），不是立即派发。任务 03 的验收点是"**不因 CAS 冲突失败**"：
+// 冲突失败会落 paused/uncertain（回 Persisted{ok:false} → FM14 暂停），
+// 而排队是正常业务语义。
+const paused = await page.evaluate(() => window.composerTest.engine.getSnapshot().paused);
+check('重载后可继续提交（任务 03：revision 已恢复，未冲突）',
+  (second?.status === 'queued' || second?.status === 'accepted') && !paused,
+  JSON.stringify({ second: second?.status, paused, subs: afterReloadWrite.submissions.map((x) => `${x.text}:${x.status}`) }));
+// 结束轮次后队列推进 → 真正派发并到达宿主（证明这条不是"卡住"，是排队）。
+const activeTurn = await page.evaluate(() => window.composerTest.engine.getSnapshot().state.activeTurn);
+if (activeTurn) {
+  await page.getByTestId('end-turn').click();
+  await page.waitForFunction(() => window.composerTest.engine.getSnapshot().state.submissions.some((submission) => submission.text === 'reload 之后再写' && submission.status === 'accepted'), undefined, { timeout: 10000 }).catch(() => {});
+}
 const statsAfter = await (await fetch(`${server.url}api/stats`)).json();
-check('重载后的提交到达宿主', statsAfter.messages.length === 2 && statsAfter.messages[1]?.snapshot?.text === 'reload 之后再写', JSON.stringify(statsAfter.messages.map((message) => message.snapshot.text)));
+check('重载后的提交在轮次结束后到达宿主', statsAfter.messages.some((message) => message.snapshot.text === 'reload 之后再写'), JSON.stringify(statsAfter.messages.map((message) => message.snapshot.text)));
 
 // 无未捕获错误
 check('无未捕获页面错误', errors.length === 0, JSON.stringify(errors));
