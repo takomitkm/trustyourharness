@@ -35,7 +35,7 @@ const composerView = () => page.evaluate(() => window.__composerView());
 const v2Key = (target) => `${target}:v2`;
 const readRecord = (target, key) => target.evaluate(async (key) => {
   const db = await new Promise((resolve, reject) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -71,7 +71,7 @@ await page.waitForFunction(() => window.__composerView()?.state?.submissions?.[0
 // 防抖写循环落地：轮询 IDB 直到 accepted 提交进记录（最终态=最新快照）。
 await page.waitForFunction(async (key) => {
   const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
   });
@@ -180,7 +180,7 @@ const legacySeed = JSON.stringify(legacySeedObj);
 const legacySeedSubs = legacySeedObj.submissions.length;
 await page.evaluate(async ({ key, state }) => {
   const db = await new Promise((resolve, reject) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -200,7 +200,7 @@ await legacyPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 })
 // 首次启动完成迁移：v2 键出现（rev 1），旧键不动。
 await legacyPage.waitForFunction(async (key) => {
   const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
   });
@@ -246,7 +246,7 @@ check("8e 迁移后重载仍可编辑与提交", afterReload?.state?.submissions
 // 断在切换前（v2 键被删）→ 重载安全重试：从旧键再次迁移，旧字节仍不动。
 await legacyPage.evaluate(async (key) => {
   const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
   });
@@ -275,7 +275,7 @@ const unknownScope = `idb-unknown-${Date.now()}`;
 const unknownState = JSON.stringify({ format: "composer-scope", format_version: 99, payload: {} });
 await page.evaluate(async ({ key, state }) => {
   const db = await new Promise((resolve, reject) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
@@ -324,7 +324,7 @@ async function openRacePage(target) {
 }
 const waitRevision = (target, min) => target.waitForFunction(async (key) => {
   const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
+    const req = indexedDB.open("composer-rust-state", 2);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
   });
