@@ -31,6 +31,10 @@ thread_local! {
     static PENDING: std::cell::RefCell<Option<(String, String, Option<oneshot::Sender<bool>>)>> =
         const { std::cell::RefCell::new(None) };
     static WRITER_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// per-tab（per-page）的 revision 账本：**跨写循环重启保留**。
+    /// 若把它放成写循环的局部变量，循环一退出（PENDING 空）再重启就回退到加载时的值，
+    /// 后续每次写都 CAS 冲突（2026-12-01 CI 实录：taino-e2e 提交后永不 accepted）。
+    static LOCAL_REVISION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// 读记录（含 revision）。
@@ -110,6 +114,12 @@ pub fn request_cas(
     if let Some(done) = previous {
         let _ = done.send(true);
     }
+    // 账本只在**首次**请求时用加载时读到的 revision 初始化；之后跨循环重启保留。
+    LOCAL_REVISION.with(|cell| {
+        if cell.get().is_none() {
+            cell.set(Some(initial_revision));
+        }
+    });
     let already = WRITER_RUNNING.with(|cell| {
         if cell.get() {
             true
@@ -120,22 +130,16 @@ pub fn request_cas(
     });
     if !already {
         wasm_bindgen_futures::spawn_local(async move {
-            // 写循环自己的 revision 账本（跨 job 串行递增）；
-            // 起点 = 本标签启动时读到的 revision（跨标签冲突据此判定）。
-            let mut local_revision: Option<u64> = Some(initial_revision);
             loop {
                 let job = PENDING.with(|cell| cell.borrow_mut().take());
                 let Some((key, json, done)) = job else {
                     WRITER_RUNNING.with(|cell| cell.set(false));
                     return;
                 };
-                let expected = match local_revision {
-                    Some(value) => value,
-                    None => get_record(&key).await.map(|r| r.revision).unwrap_or(0),
-                };
+                let expected = LOCAL_REVISION.with(|cell| cell.get().unwrap_or(initial_revision));
                 let ok = cas(&key, &json, expected).await;
                 if ok {
-                    local_revision = Some(expected + 1);
+                    LOCAL_REVISION.with(|cell| cell.set(Some(expected + 1)));
                 }
                 if let Some(done) = done {
                     let _ = done.send(ok);
