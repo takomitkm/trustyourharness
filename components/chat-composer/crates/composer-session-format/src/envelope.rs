@@ -26,22 +26,37 @@ impl PersistedEnvelopeV1 {
         }
     }
 
-    /// 识别 + 版本闸门：非本格式或不支持的版本明确报错（规格 §3.5）。
+    /// 识别 + 版本闸门：非本格式或不支持的版本明确报错。
+    ///
+    /// **先判别信封头再整体解析**（规格 §3.5 + Phase B 复核）：未知版本若带新形状，
+    /// 整体反序列化会先报"解析失败"而不是"版本不支持"——错误信息会误导排查方向。
+    /// 这里分两步：① 用 `serde_json::Value` 读出头字段（format / format_version）；
+    /// ② 头通过后再整体反序列化 payload。
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let envelope: PersistedEnvelopeV1 = serde_json::from_slice(bytes)
+        let head: serde_json::Value = serde_json::from_slice(bytes)
             .map_err(|error| format!("持久化信封解析失败: {error}"))?;
-        if envelope.format != PERSISTED_FORMAT {
-            return Err(format!(
-                "未知持久化格式 '{}'（期望 '{PERSISTED_FORMAT}'）",
-                envelope.format
-            ));
+        let format = head.get("format").and_then(|v| v.as_str());
+        let version = head.get("format_version").and_then(|v| v.as_u64());
+        match format {
+            None => return Err("持久化信封缺少 format 字段（不是本格式的记录）".into()),
+            Some(value) if value != PERSISTED_FORMAT => {
+                return Err(format!(
+                    "未知持久化格式 '{value}'（期望 '{PERSISTED_FORMAT}'）"
+                ));
+            }
+            _ => {}
         }
-        if envelope.format_version != PERSISTED_FORMAT_VERSION_V1 {
-            return Err(format!(
-                "不支持的持久化格式版本 {}（本实现支持 {PERSISTED_FORMAT_VERSION_V1}）",
-                envelope.format_version
-            ));
+        match version {
+            None => return Err("持久化信封缺少 format_version 字段".into()),
+            Some(value) if value != PERSISTED_FORMAT_VERSION_V1 as u64 => {
+                return Err(format!(
+                    "不支持的持久化格式版本 {value}（本实现支持 {PERSISTED_FORMAT_VERSION_V1}）"
+                ));
+            }
+            _ => {}
         }
+        let envelope: PersistedEnvelopeV1 = serde_json::from_slice(bytes)
+            .map_err(|error| format!("持久化信封 payload 解析失败: {error}"))?;
         Ok(envelope)
     }
 
