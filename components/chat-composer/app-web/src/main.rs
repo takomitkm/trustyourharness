@@ -23,6 +23,8 @@ use composer_core::ids::{
     AttemptId, Delivery, DeliveryResult, GenerationId, MessageId, Receipt, ScopeId, Status, TurnId,
 };
 use composer_core::state::{ScopeState, Snapshot};
+use composer_session_format::envelope::PersistedEnvelopeV1;
+use composer_session_store::{envelope_to_domain, migrate_and_verify};
 use composer_host::{ComposerHost, EffectExecutor, PersistOutcome};
 use composer_keynav::{decide_enter, EnterDecisionInput};
 use attachment_tools::AttachmentToolsPlugin;
@@ -242,7 +244,12 @@ fn taino_snapshot(
                 size_bytes: meta.bytes,
                 alt: None,
                 send_as_file: false,
-                availability: AssetAvailability::Available,
+                // 缺 blob 的附件保持 Missing（AssetStore 判定，不伪造可用性）。
+                availability: if meta.missing {
+                    AssetAvailability::Missing
+                } else {
+                    AssetAvailability::Available
+                },
             })
             .collect(),
         references: reference_ids
@@ -374,6 +381,8 @@ struct LoopbackExecutor {
     acked_high_water: Rc<std::cell::Cell<u64>>,
     /// 受控失败场景（?persist=fail）：不回写 IDB，直接以 ok=false 回灌。
     persist_fail: bool,
+    /// 未知持久化版本：阻断一切写入（绝不覆盖旧字节）。
+    persist_blocked: bool,
     /// 本标签启动时读到的记录 revision（CAS 起点；跨标签冲突据此判定）。
     restored_revision: u64,
 }
@@ -387,16 +396,20 @@ impl EffectExecutor for LoopbackExecutor {
         // （任务 01 的闸门在 Web 侧被绕过，2026-12-01 实录）。
         #[cfg(target_arch = "wasm32")]
         {
-            let json = serde_json::to_string(state).expect("ledger serializes");
             let request_id = self.next_request_id.get() + 1;
             self.next_request_id.set(request_id);
-            // 受控失败夹具（?persist=fail）：不写 IDB，直接回灌失败——
-            // 供 E2E 验证"写失败时编辑器不清空、失败可见"。
-            let done = if self.persist_fail {
-                None
-            } else {
-                // expected revision 由 idb 写循环自己维护（串行递增）——调用方不传。
-                Some(idb::request_cas(&self.scope.clone(), &json, self.restored_revision))
+            // Phase C：落盘形状 = V2 信封（独立新位置 = `<scope>:v2` 键）。
+            let json = composer_session_store::domain_to_envelope(state)
+                .ok()
+                .and_then(|envelope| serde_json::to_string(&envelope).ok());
+            // ?persist=fail、编码失败、未知版本阻断：都不写，直接回灌失败。
+            let done = match (json, self.persist_fail, self.persist_blocked) {
+                (Some(json), false, false) => Some(idb::request_cas(
+                    &format!("{}:v2", self.scope),
+                    &json,
+                    self.restored_revision,
+                )),
+                _ => None,
             };
             // **句柄在异步任务里取**（不在这里取）：协程句柄要等 use_coroutine 首次
             // poll 后才回填——启动阶段第一次 dispatch 时它还是 None，在这里取会
@@ -489,7 +502,10 @@ enum AppEvent {
     Runtime(Event),
     Menu(MenuAction),
     /// E3b：附件入库（已过 intake 守卫的 FileMeta；字节留 JS 侧，meta 进台账面）。
-    Attach(composer_intake::FileMeta),
+    Attach {
+        meta: composer_intake::FileMeta,
+        asset_id: String,
+    },
     /// E3b：按 AssetId 移除附件。
     Detach(String),
     /// E3b：附件重排（composer-reorder 语义：asset 移动到目标下标）。
@@ -601,6 +617,8 @@ struct AssetMeta {
     name: String,
     media_type: String,
     bytes: u64,
+    /// AssetStore 里找不到字节（恢复后缺失；不伪造内容）。
+    missing: bool,
 }
 
 /// E3b 演示 intake 策略（TS demo 同款量级）。
@@ -753,32 +771,82 @@ fn app() -> Element {
         // E3c FM09 → 任务 02：读整条记录（state + store revision）。
         // 坏记录不静默当首次启动：记 error 后保留记录、全新台账从 revision+1 起写，
         // 避免下次启动再覆盖同一坏字节（"读失败不覆盖旧字节"）。
+        // Phase C 存储布局：新格式写 `<scope>:v2`（V2 信封）；旧键 `<scope>` 只读，
+        // 首次启动完成"旧 → 新"迁移（验证通过才写新位置，旧字节不动）。
+        // 未知版本 → 阻断写入（不覆盖）+ 运行时暂停（E2E 判据）。
         #[cfg(target_arch = "wasm32")]
-        let restored_revision: u64;
-        #[cfg(target_arch = "wasm32")]
-        let persisted = match idb::get_record(&session_scope).await {
-            Some(record) => match serde_json::from_str::<ScopeState>(&record.state) {
-                Ok(state) => {
-                    restored_revision = record.revision;
-                    Some(state)
+        let (persisted, restored_revision, persist_blocked): (Option<ScopeState>, u64, bool) = {
+            let v2_key = format!("{session_scope}:v2");
+            let mut state: Option<ScopeState> = None;
+            let mut revision = 0u64;
+            let mut blocked = false;
+            match idb::get_record(&v2_key).await {
+                Some(record) => match PersistedEnvelopeV1::decode(record.state.as_bytes()) {
+                    Ok(envelope) => match envelope_to_domain(&envelope) {
+                        Ok(domain) => {
+                            state = Some(domain);
+                            revision = record.revision;
+                        }
+                        Err(error) => {
+                            web_sys::console::error_1(
+                                &format!("idb v2 mapping: {error}").into(),
+                            );
+                            revision = record.revision.saturating_add(1);
+                        }
+                    },
+                    Err(error) => {
+                        if error.contains("不支持的持久化格式版本") {
+                            // 明确阻止覆盖：不落盘、运行时暂停；旧字节原样保留。
+                            blocked = true;
+                            web_sys::console::error_1(
+                                &format!("idb v2 unsupported (writes blocked): {error}").into(),
+                            );
+                        } else {
+                            web_sys::console::error_1(
+                                &format!("idb v2 restore parse: {error}").into(),
+                            );
+                        }
+                        revision = record.revision.saturating_add(1);
+                    }
+                },
+                None => {
+                    // 独立新位置不存在 → 尝试旧位置迁移（旧字节全程只读）。
+                    match idb::get_record(&session_scope).await {
+                        Some(legacy) => match migrate_and_verify(legacy.state.as_bytes()) {
+                            Ok(outcome) => {
+                                let json = serde_json::to_string(&outcome.envelope)
+                                    .expect("envelope serializes");
+                                let wrote =
+                                    idb::request_cas(&v2_key, &json, 0).await.unwrap_or(false);
+                                if wrote {
+                                    revision = 1;
+                                }
+                                // 迁移写入失败（被打断）：本次仍用已验证的迁移结果，
+                                // 旧字节保留；后续首次写从 revision 0 重试同一位置。
+                                match envelope_to_domain(&outcome.envelope) {
+                                    Ok(domain) => state = Some(domain),
+                                    Err(error) => {
+                                        web_sys::console::error_1(
+                                            &format!("idb migrate mapping: {error}").into(),
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                web_sys::console::error_1(
+                                    &format!("idb legacy migrate failed (kept): {error}").into(),
+                                );
+                            }
+                        },
+                        None => {}
+                    }
                 }
-                Err(e) => {
-                    // 坏记录不当首次启动：报错但保留库中字节（下次写从 revision+1 起，
-                    // 不覆盖这份坏记录）。
-                    web_sys::console::error_1(&format!("idb restore parse: {e}").into());
-                    restored_revision = record.revision.saturating_add(1);
-                    None
-                }
-            },
-            None => {
-                restored_revision = 0;
-                None
             }
+            (state, revision, blocked)
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let persisted: Option<ScopeState> = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        let restored_revision: u64 = 0;
+        let (persisted, restored_revision, persist_blocked): (Option<ScopeState>, u64, bool) =
+            (None, 0, false);
         let scope_state = persisted.unwrap_or_else(|| {
             ScopeState::new(
                 ScopeId::new(session_scope.clone()),
@@ -798,11 +866,50 @@ fn app() -> Element {
                 next_request_id: next_request_id_loop.clone(),
                 acked_high_water: acked_high_water_loop.clone(),
                 persist_fail,
+                persist_blocked,
                 restored_revision,
             },
             PlatformClock,
             PlatformIds(0),
         );
+        // Phase C：从恢复的草稿内容重建附件 rail——字节只在 AssetStore（按 id）；
+        // 缺 blob 标记 Missing（不伪造内容）。可用性与持久化记录不一致时回写一次。
+        #[cfg(target_arch = "wasm32")]
+        if taino_mode {
+            let snapshot = host.state().draft.snapshot.clone();
+            if let Some(content) = snapshot.content.clone() {
+                let mut list: Vec<AssetMeta> = Vec::new();
+                let mut corrected = content.clone();
+                let mut changed = false;
+                for (index, asset) in content.assets.iter().enumerate() {
+                    let present = idb::has_asset(asset.id.as_str()).await;
+                    list.push(AssetMeta {
+                        id: asset.id.as_str().to_string(),
+                        name: asset.name.clone(),
+                        media_type: asset.media_type.clone(),
+                        bytes: asset.size_bytes,
+                        missing: !present,
+                    });
+                    if !present
+                        && content.assets[index].availability
+                            != composer_core::content::AssetAvailability::Missing
+                    {
+                        corrected.assets[index].availability =
+                            composer_core::content::AssetAvailability::Missing;
+                        changed = true;
+                    }
+                }
+                assets_loop.set(list);
+                if changed {
+                    let fixed = Snapshot::from_content(corrected);
+                    let _ = host.dispatch(Event::Edit { snapshot: fixed });
+                }
+            }
+        }
+        // 未知版本：明确暂停（不覆盖旧字节；输入保留，写请求被阻断回灌失败）。
+        if persist_blocked {
+            let _ = host.dispatch(Event::Persisted { ok: false });
+        }
         // E3c FM09 配套：恢复的草稿写回 taino 编辑器（否则挂载后的空文本 Edit 会
         // 把恢复的草稿覆盖掉——IDB E2E 判据 3 实录）。
         // Phase C：草稿带结构化内容时按文档恢复（段落/标记不变）；降级失败退回纯文本。
@@ -1061,7 +1168,7 @@ fn app() -> Element {
                     #[cfg(not(target_arch = "wasm32"))]
                     let _ = (was_submit, was_edit);
                 }
-                AppEvent::Attach(meta) => {
+                AppEvent::Attach { meta, asset_id } => {
                     // E3b：intake 守卫（策略）→ meta 进镜像 → Snapshot.attachment_ids 同步。
                     let current_assets: Vec<composer_intake::FileMeta> = assets_loop
                         .read()
@@ -1084,10 +1191,11 @@ fn app() -> Element {
                     if let Some(&index) = decision.accepted.first() {
                         let mut next = assets_loop.read().clone();
                         next.push(AssetMeta {
-                            id: format!("a-{:x}-{}", PlatformClock.now_ms(), next.len()),
+                            id: asset_id.clone(),
                             name: meta.name.clone(),
                             media_type: meta.media_type.clone(),
                             bytes: meta.bytes,
+                            missing: false,
                         });
                         let _ = index;
                         assets_loop.set(next.clone());
@@ -1492,6 +1600,7 @@ fn app() -> Element {
         index: usize,
         name: String,
         size_label: String,
+        missing: bool,
         // 每按钮一个 id 克隆：rsx 闭包按字段 disjoint-capture move，多闭包共享
         // 同一 String 会 E0382（E3b 实录）。
         id_remove: String,
@@ -1507,6 +1616,7 @@ fn app() -> Element {
             index,
             name: a.name.clone(),
             size_label: composer_intake::format_bytes(a.bytes as i64),
+            missing: a.missing,
             id_remove: a.id.clone(),
             id_back: a.id.clone(),
             id_forward: a.id.clone(),
@@ -1573,6 +1683,14 @@ fn app() -> Element {
                                 "data-asset-id": "{card.id_remove}",
                                 span { class: "attachment-name", "{card.name}" }
                                 span { class: "attachment-meta", "{card.size_label}" }
+                                if card.missing {
+                                    // Phase C：AssetStore 里没有字节 → 明确显示缺失，不伪造内容。
+                                    span {
+                                        class: "attachment-missing",
+                                        "data-testid": "attachment-missing",
+                                        "缺失"
+                                    }
+                                }
                                 button {
                                     "data-testid": "attachment-remove",
                                     onclick: move |_| events.send(AppEvent::Detach(card.id_remove.clone())),
@@ -1612,18 +1730,27 @@ fn app() -> Element {
                         // FileData：名字 + 异步读字节（字节 host-owned，meta 进台账——D019）。
                         let tx = events.clone();
                         spawn(async move {
+                            let mut index = 0usize;
                             for file in event.files() {
                                 let name = file.name();
-                                let bytes_len = file
-                                    .read_bytes()
-                                    .await
-                                    .map(|data| data.len() as u64)
-                                    .unwrap_or(0);
-                                let _ = tx.send(AppEvent::Attach(composer_intake::FileMeta {
-                                    media_type: mime_from_ext(&name),
-                                    name,
-                                    bytes: bytes_len,
-                                }));
+                                let media_type = mime_from_ext(&name);
+                                let data = file.read_bytes().await.ok();
+                                let bytes_len = data.as_ref().map(|d| d.len() as u64).unwrap_or(0);
+                                // Phase C：字节先入 AssetStore（按 asset id），状态 JSON 只留身份。
+                                let asset_id =
+                                    format!("a-{:x}-{}", PlatformClock.now_ms(), index);
+                                index += 1;
+                                if let Some(data) = &data {
+                                    let _ = idb::put_asset(&asset_id, &data[..]).await;
+                                }
+                                let _ = tx.send(AppEvent::Attach {
+                                    meta: composer_intake::FileMeta {
+                                        media_type,
+                                        name,
+                                        bytes: bytes_len,
+                                    },
+                                    asset_id,
+                                });
                             }
                         });
                     },

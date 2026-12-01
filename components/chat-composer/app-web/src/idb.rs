@@ -18,6 +18,8 @@ use wasm_bindgen::JsCast;
 
 const DB_NAME: &str = "composer-rust-state";
 const STORE: &str = "scope";
+/// Phase C：附件字节仓库（asset id → Uint8Array；状态 JSON 里永远没有字节）。
+const ASSET_STORE: &str = "assets";
 
 /// 存储记录：`revision` 是存储 revision（与领域 revision 分开）；`state` 是 ScopeState JSON。
 #[derive(Clone, Debug, PartialEq)]
@@ -228,10 +230,13 @@ async fn cas(key: &str, json: &str, expected_revision: u64) -> bool {
 }
 
 /// 打开（或创建）数据库与对象仓库。
+///
+/// v2（Phase C）：新增 `assets` 仓库——附件字节（ArrayBuffer）按 asset id 存放，
+/// **不进状态 JSON**（规格 §2.4：状态里只有逻辑身份与元数据）。
 async fn open_db() -> Option<web_sys::IdbDatabase> {
     let window = web_sys::window()?;
     let factory: web_sys::IdbFactory = window.indexed_db().ok()??;
-    let request = factory.open_with_u32(DB_NAME, 1).ok()?;
+    let request = factory.open_with_u32(DB_NAME, 2).ok()?;
     let (tx, rx) = oneshot::channel::<Option<web_sys::IdbDatabase>>();
     let onupgradeneeded = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(
         move |ev: web_sys::Event| {
@@ -241,7 +246,9 @@ async fn open_db() -> Option<web_sys::IdbDatabase> {
                 .and_then(|req| req.result().ok())
                 .and_then(|v| v.dyn_into::<web_sys::IdbDatabase>().ok());
             if let Some(db) = db {
+                // 已存在时 create 会报错——忽略即可（升级路径 1→2 时 STORE 已在）。
                 let _ = db.create_object_store(STORE);
+                let _ = db.create_object_store(ASSET_STORE);
             }
         },
     );
@@ -258,4 +265,81 @@ async fn open_db() -> Option<web_sys::IdbDatabase> {
     request.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
     onsuccess.forget();
     rx.await.ok().flatten()
+}
+
+/// 附件字节入库（AssetStore）：按 asset id 存 Uint8Array；事务 complete 才算成功。
+pub async fn put_asset(id: &str, bytes: &[u8]) -> bool {
+    let Some(db) = open_db().await else {
+        return false;
+    };
+    let Ok(tx) = db.transaction_with_str_and_mode(ASSET_STORE, web_sys::IdbTransactionMode::Readwrite)
+    else {
+        return false;
+    };
+    let Ok(store) = tx.object_store(ASSET_STORE) else {
+        return false;
+    };
+    let array = js_sys::Uint8Array::new_from_slice(bytes);
+    let Ok(put_req) = store.put_with_key(&array, &JsValue::from_str(id)) else {
+        let _ = tx.abort();
+        return false;
+    };
+    let (done_tx, done_rx) = oneshot::channel::<bool>();
+    let sender = std::rc::Rc::new(std::cell::RefCell::new(Some(done_tx)));
+    let sender_complete = sender.clone();
+    let on_complete = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
+        if let Some(tx) = sender_complete.borrow_mut().take() {
+            let _ = tx.send(true);
+        }
+    });
+    let sender_abort = sender.clone();
+    let on_abort = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
+        if let Some(tx) = sender_abort.borrow_mut().take() {
+            let _ = tx.send(false);
+        }
+    });
+    tx.set_oncomplete(Some(on_complete.as_ref().unchecked_ref()));
+    tx.set_onabort(Some(on_abort.as_ref().unchecked_ref()));
+    on_complete.forget();
+    on_abort.forget();
+    let put_abort = tx.clone();
+    let on_put_error = wasm_bindgen::closure::Closure::once(move |_ev: web_sys::Event| {
+        let _ = put_abort.abort();
+    });
+    put_req.set_onerror(Some(on_put_error.as_ref().unchecked_ref()));
+    on_put_error.forget();
+    done_rx.await.unwrap_or(false)
+}
+
+/// 附件字节是否存在（恢复时判定 Available/Missing；缺 blob 不伪造内容）。
+pub async fn has_asset(id: &str) -> bool {
+    let Some(db) = open_db().await else {
+        return false;
+    };
+    let Ok(tx) = db.transaction_with_str_and_mode(ASSET_STORE, web_sys::IdbTransactionMode::Readonly)
+    else {
+        return false;
+    };
+    let Ok(store) = tx.object_store(ASSET_STORE) else {
+        return false;
+    };
+    let Ok(get_req) = store.get(&JsValue::from_str(id)) else {
+        return false;
+    };
+    let (got_tx, got_rx) = oneshot::channel::<Option<JsValue>>();
+    let on_get = wasm_bindgen::closure::Closure::once(move |ev: web_sys::Event| {
+        let value = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::IdbRequest>().ok())
+            .and_then(|req| req.result().ok());
+        let _ = got_tx.send(value);
+    });
+    get_req.set_onsuccess(Some(on_get.as_ref().unchecked_ref()));
+    on_get.forget();
+    got_rx
+        .await
+        .ok()
+        .flatten()
+        .map(|value| !value.is_undefined() && !value.is_null())
+        .unwrap_or(false)
 }

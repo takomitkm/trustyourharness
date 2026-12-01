@@ -1,7 +1,9 @@
-// E3c 端到端：IDB 持久化（FM09）+ 菜单悬停高亮。
-// 判据（D020）：
-//   IDB：提交 → IDB 有记录（scope JSON）；reload → outbox 恢复 + 草稿恢复；
+// E3c 端到端：IDB 持久化（FM09）+ 菜单悬停高亮 + Phase C V2 记录/迁移。
+// 判据（D020 + 任务 02/07）：
+//   IDB：提交 → `<scope>:v2` 键有 V2 信封记录；reload → outbox 恢复 + 草稿恢复；
 //        未提交草稿 reload 后保留（FM09「更新的草稿原样保留」）。
+//   迁移：旧键 `<scope>`（裸 ScopeState JSON）只读 → 首次启动迁移到 v2 键；
+//        重载可编辑可提交；删除 v2 键后重载可安全重试；未知版本阻断覆盖。
 //   悬停：hover 第 N 项 → aria-selected 到位（TS onHighlight 契约）。
 import { writeFile, mkdir, cp, rm } from "node:fs/promises";
 import { chromium } from "playwright-core";
@@ -29,8 +31,9 @@ page.on("console", (m) => { const t = m.text(); if (m.type() === "error" || t.st
 const results = [];
 const check = (name, cond, detail) => { results.push({ name, pass: Boolean(cond), detail }); console.log(`${cond ? "✔" : "✖"} ${name}${cond ? "" : ` — ${detail}`}`); };
 const composerView = () => page.evaluate(() => window.__composerView());
-// 任务 02：记录形状 = { revision, state }（state 是 ScopeState JSON 字符串）。
-const readIdb = (scope) => page.evaluate(async (scope) => {
+// Phase C：新格式记录在 `<scope>:v2` 键，形状 = { revision, state }，state = V2 信封 JSON。
+const v2Key = (target) => `${target}:v2`;
+const readRecord = (target, key) => target.evaluate(async (key) => {
   const db = await new Promise((resolve, reject) => {
     const req = indexedDB.open("composer-rust-state", 1);
     req.onsuccess = () => resolve(req.result);
@@ -38,29 +41,35 @@ const readIdb = (scope) => page.evaluate(async (scope) => {
   });
   return await new Promise((resolve) => {
     const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
+    const req = tx.objectStore("scope").get(key);
     req.onsuccess = () => resolve(req.result ?? null);
     req.onerror = () => resolve(null);
   });
-}, scope);
-// 取出 state 字符串（旧格式兼容：记录本身是字符串）。
+}, key);
 const readState = (record) => {
   if (typeof record === "string") return record;
   if (record && typeof record.state === "string") return record.state;
   return null;
 };
+const parseEnvelope = (record) => {
+  try { return JSON.parse(readState(record) ?? "null"); } catch { return null; }
+};
+// 信封 payload 里的纯文本投影（结构化 content 的 text 节点拼接）。
+const payloadText = (envelope) => ((envelope?.payload?.draft?.content?.document?.blocks ?? [])
+  .map((block) => (block.children ?? []).map((child) => child.text ?? "").join(""))
+  .join("\n"));
 
 await page.goto(`${server.url}?editor=taino&scope=${scope}`);
 await page.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
 await page.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
 
-// 1. IDB 持久化：提交 → IDB 有记录
+// 1. IDB 持久化：提交 → v2 键有 V2 信封记录
 await page.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
 await page.keyboard.type("persisted hello");
 await page.keyboard.press("Enter");
 await page.waitForFunction(() => window.__composerView()?.state?.submissions?.[0]?.status === "accepted", undefined, { timeout: 15000 });
 // 防抖写循环落地：轮询 IDB 直到 accepted 提交进记录（最终态=最新快照）。
-await page.waitForFunction(async (scope) => {
+await page.waitForFunction(async (key) => {
   const db = await new Promise((resolve) => {
     const req = indexedDB.open("composer-rust-state", 1);
     req.onsuccess = () => resolve(req.result);
@@ -69,32 +78,41 @@ await page.waitForFunction(async (scope) => {
   if (!db) return false;
   const rec = await new Promise((resolve) => {
     const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
+    const req = tx.objectStore("scope").get(key);
     req.onsuccess = () => resolve(req.result ?? null);
     req.onerror = () => resolve(null);
   });
-  const st = (() => { try { const raw = (rec && typeof rec === "object" && typeof rec.state === "string") ? rec.state : rec; const pp = JSON.parse(raw ?? "null"); return pp ? pp.submissions.length + ":" + (pp.submissions[0]?.status ?? "-") + ":" + pp.draft.snapshot.text : "null"; } catch { return "unparsed"; } })();
+  const st = (() => {
+    try {
+      const pp = JSON.parse((rec && typeof rec === "object" && typeof rec.state === "string") ? rec.state : rec ?? "null");
+      const subs = pp?.payload?.submissions ?? [];
+      const draft = (pp?.payload?.draft?.content?.document?.blocks ?? [])
+        .map((block) => (block.children ?? []).map((child) => child.text ?? "").join("")).join("\n");
+      return subs.length + ":" + (subs[0]?.status ?? "-") + ":" + draft;
+    } catch { return "unparsed"; }
+  })();
   if (!window.__pollLog) window.__pollLog = [];
   window.__pollLog.push(st);
   return st.startsWith("1:accepted");
-}, scope, { timeout: 15000, polling: 100 }).catch((e) => console.log("IDB poll timeout:", String(e).slice(0, 80)));
-const record = await readIdb(scope);
+}, v2Key(scope), { timeout: 15000, polling: 100 }).catch((e) => console.log("IDB poll timeout:", String(e).slice(0, 80)));
+const record = await readRecord(page, v2Key(scope));
 const pollLog = await page.evaluate(() => window.__pollLog ?? []);
 console.log("poll sequence:", JSON.stringify(pollLog.slice(0, 10)));
 const stateJson = readState(record);
-const parsed = (() => { try { return JSON.parse(stateJson ?? "null"); } catch { return null; } })();
+const envelope = parseEnvelope(record);
 console.log("1 parsed:", JSON.stringify({
-  keys: parsed ? Object.keys(parsed) : null,
-  draftText: parsed?.draft?.snapshot?.text,
-  subs: parsed?.submissions?.length,
-  sub0: parsed?.submissions?.[0]?.status,
+  format: envelope?.format,
+  version: envelope?.format_version,
+  draftText: payloadText(envelope),
+  subs: envelope?.payload?.submissions?.length,
+  sub0: envelope?.payload?.submissions?.[0]?.status,
 }));
-check("1a IDB 有记录", typeof stateJson === "string" && stateJson.includes("persisted hello"), typeof stateJson === "string" ? stateJson.slice(0, 120) : JSON.stringify(record));
-check("1b 记录含 accepted 提交", parsed?.submissions?.[0]?.status === "accepted", JSON.stringify(parsed?.submissions?.[0]?.status ?? "unparsed"));
-// 任务 02：记录带存储 revision（CAS 依据）且单调递增。
+check("1a v2 键有 V2 信封记录", typeof stateJson === "string" && stateJson.includes("persisted hello")
+  && envelope?.format === "composer-scope", typeof stateJson === "string" ? stateJson.slice(0, 120) : JSON.stringify(record));
+check("1b 记录含 accepted 提交", envelope?.payload?.submissions?.[0]?.status === "accepted", JSON.stringify(envelope?.payload?.submissions?.[0]?.status ?? "unparsed"));
+// 任务 02：记录带存储 revision（CAS 依据）且单调递增；Phase C：版本闸门字段。
 const revision = (record && typeof record === "object" && typeof record.revision === "number") ? record.revision : -1;
-check("1c 记录带存储 revision（CAS 依据）", revision >= 1, JSON.stringify({ revision }));
-
+check("1c 记录带存储 revision + 格式版本", revision >= 1 && envelope?.format_version === 1, JSON.stringify({ revision, version: envelope?.format_version }));
 
 // 2. reload 恢复（FM09）：outbox Accepted 恢复
 await page.reload();
@@ -147,27 +165,20 @@ const failView = await failPage.evaluate(() => window.__composerView());
 const failText = await failPage.evaluate(() => document.querySelector('[contenteditable="true"]')?.textContent ?? "");
 check("6a 写失败 → 暂停（FM14）", failView?.runtime?.paused === true, JSON.stringify(failView?.runtime));
 check("6b 写失败不清空编辑器（失败可见）", failText.includes("写失败也不能丢"), JSON.stringify(failText.slice(0, 80)));
-const failRecord = await failPage.evaluate(async (scope) => {
-  const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
-  });
-  if (!db) return null;
-  return await new Promise((resolve) => {
-    const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror = () => resolve(null);
-  });
-}, failScope);
+const failRecord = await readRecord(failPage, v2Key(failScope));
 check("6c 写失败未落盘到 IDB", failRecord === null, JSON.stringify(failRecord));
 check("6d 写失败页零未捕获错误", failErrors.length === 0, JSON.stringify(failErrors));
 await failPage.close();
 
-// ═══ 8. 旧格式记录（裸 ScopeState 字符串）兼容：能恢复，首次写入升级为 { revision, state } ═══
+// ═══ 8. 旧格式迁移：旧键（裸 ScopeState JSON）→ v2 键；旧字节只读；可重试 ═══
 const legacyScope = `idb-legacy-${Date.now()}`;
-await page.evaluate(async ({ scope, state }) => {
+// seed = 当前运行时 ScopeState 去掉 content 字段（Phase C 前旧版本正是这么序列化的）。
+const legacySeedObj = JSON.parse(JSON.stringify((await composerView()).state));
+for (const sub of legacySeedObj.submissions ?? []) delete sub.snapshot?.content;
+delete legacySeedObj.draft?.snapshot?.content;
+const legacySeed = JSON.stringify(legacySeedObj);
+const legacySeedSubs = legacySeedObj.submissions.length;
+await page.evaluate(async ({ key, state }) => {
   const db = await new Promise((resolve, reject) => {
     const req = indexedDB.open("composer-rust-state", 1);
     req.onsuccess = () => resolve(req.result);
@@ -175,23 +186,19 @@ await page.evaluate(async ({ scope, state }) => {
   });
   await new Promise((resolve, reject) => {
     const tx = db.transaction("scope", "readwrite");
-    tx.objectStore("scope").put(state, scope);
+    tx.objectStore("scope").put(state, key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-}, { scope: legacyScope, state: stateJson });
+}, { key: legacyScope, state: legacySeed });
 const legacyPage = await context.newPage();
 const legacyErrors = [];
 legacyPage.on("pageerror", (e) => legacyErrors.push(String(e).slice(0, 200)));
 await legacyPage.goto(`${server.url}?editor=taino&scope=${legacyScope}`);
 await legacyPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
-await legacyPage.waitForTimeout(400);
-const legacyView = await legacyPage.evaluate(() => window.__composerView());
-check("8a 旧格式裸字符串记录可恢复", legacyView?.state?.submissions?.[0]?.status === "accepted"
-  && legacyView?.state?.submissions?.[0]?.snapshot?.text === "persisted hello",
-  JSON.stringify(legacyView?.state?.submissions?.[0]?.status ?? "missing"));
-// 挂载即触发一次写：旧记录（无 revision，按 0 计）被升级为对象记录。
-await legacyPage.waitForFunction(async (scope) => {
+await legacyPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+// 首次启动完成迁移：v2 键出现（rev 1），旧键不动。
+await legacyPage.waitForFunction(async (key) => {
   const db = await new Promise((resolve) => {
     const req = indexedDB.open("composer-rust-state", 1);
     req.onsuccess = () => resolve(req.result);
@@ -200,38 +207,112 @@ await legacyPage.waitForFunction(async (scope) => {
   if (!db) return false;
   const rec = await new Promise((resolve) => {
     const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
+    const req = tx.objectStore("scope").get(key);
     req.onsuccess = () => resolve(req.result ?? null);
     req.onerror = () => resolve(null);
   });
   return typeof rec === "object" && rec !== null && rec.revision >= 1 && typeof rec.state === "string";
-}, legacyScope, { timeout: 15000, polling: 100 }).catch(() => {});
-const legacyRecord = await legacyPage.evaluate(async (scope) => {
+}, v2Key(legacyScope), { timeout: 15000, polling: 100 }).catch(() => {});
+const legacyView = await legacyPage.evaluate(() => window.__composerView());
+check("8a 旧记录迁移后可恢复", legacyView?.state?.submissions?.[0]?.status === "accepted"
+  && legacyView?.state?.submissions?.[0]?.snapshot?.text === "persisted hello",
+  JSON.stringify(legacyView?.state?.submissions?.[0]?.status ?? "missing"));
+const migrated = await readRecord(legacyPage, v2Key(legacyScope));
+const migratedEnvelope = parseEnvelope(migrated);
+check("8b 新位置= V2 信封（数量/身份保留）", migratedEnvelope?.format === "composer-scope"
+  && migratedEnvelope?.format_version === 1
+  && migratedEnvelope?.payload?.submissions?.length === legacySeedSubs
+  && migratedEnvelope?.payload?.submissions?.[0]?.status === "accepted",
+  JSON.stringify({ format: migratedEnvelope?.format, subs: migratedEnvelope?.payload?.submissions?.length }));
+const legacyAfter = await readRecord(legacyPage, legacyScope);
+check("8c 旧键字节未被改动（只读纪律）", legacyAfter === legacySeed, typeof legacyAfter === "string" ? legacyAfter.slice(0, 80) : JSON.stringify(legacyAfter));
+check("8d 迁移页零未捕获错误", legacyErrors.length === 0, JSON.stringify(legacyErrors));
+// 重载 → 读 v2；仍可编辑并提交（交接成功即可，排队是 FM11 的正常语义）。
+await legacyPage.reload();
+await legacyPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await legacyPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await legacyPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await legacyPage.keyboard.type("迁移后继续");
+await legacyPage.keyboard.press("Enter");
+await legacyPage.waitForFunction(
+  () => window.__composerView()?.state?.submissions?.length === 2,
+  undefined,
+  { timeout: 10000 },
+).catch(() => {});
+const afterReload = await legacyPage.evaluate(() => window.__composerView());
+check("8e 迁移后重载仍可编辑与提交", afterReload?.state?.submissions?.length === 2
+  && afterReload?.state?.submissions?.[1]?.snapshot?.text === "迁移后继续",
+  JSON.stringify(afterReload?.state?.submissions?.map((item) => item.status)));
+// 断在切换前（v2 键被删）→ 重载安全重试：从旧键再次迁移，旧字节仍不动。
+await legacyPage.evaluate(async (key) => {
   const db = await new Promise((resolve) => {
     const req = indexedDB.open("composer-rust-state", 1);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
   });
-  if (!db) return null;
-  return await new Promise((resolve) => {
-    const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror = () => resolve(null);
+  if (!db) return;
+  await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readwrite");
+    tx.objectStore("scope").delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
   });
-}, legacyScope);
-check("8b 旧格式首次写入升级为带 revision 的对象记录", typeof legacyRecord === "object" && legacyRecord !== null
-  && typeof legacyRecord.revision === "number" && legacyRecord.revision >= 1
-  && typeof legacyRecord.state === "string" && legacyRecord.state.includes("persisted hello"),
-  JSON.stringify(typeof legacyRecord === "object" && legacyRecord ? { revision: legacyRecord.revision, hasState: typeof legacyRecord.state === "string" } : legacyRecord));
-check("8c 旧格式页零未捕获错误", legacyErrors.length === 0, JSON.stringify(legacyErrors));
+}, v2Key(legacyScope));
+await legacyPage.reload();
+await legacyPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await legacyPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await legacyPage.waitForTimeout(400);
+const retried = await readRecord(legacyPage, v2Key(legacyScope));
+const retriedEnvelope = parseEnvelope(retried);
+check("8f 中断后重试迁移（旧字节仍不动）", retriedEnvelope?.format === "composer-scope"
+  && retriedEnvelope?.payload?.submissions?.length === legacySeedSubs
+  && (await readRecord(legacyPage, legacyScope)) === legacySeed,
+  JSON.stringify({ recreated: retriedEnvelope?.format, subs: retriedEnvelope?.payload?.submissions?.length }));
 await legacyPage.close();
 
+// ═══ 9. 未知版本：明确阻止覆盖（不写、显示暂停）═══
+const unknownScope = `idb-unknown-${Date.now()}`;
+const unknownState = JSON.stringify({ format: "composer-scope", format_version: 99, payload: {} });
+await page.evaluate(async ({ key, state }) => {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction("scope", "readwrite");
+    tx.objectStore("scope").put({ revision: 5, state }, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}, { key: v2Key(unknownScope), state: unknownState });
+const unknownPage = await context.newPage();
+await unknownPage.goto(`${server.url}?editor=taino&scope=${unknownScope}`);
+await unknownPage.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await unknownPage.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+// 触发一次 dispatch 刷新运行时标志（阻断 + 暂停）。
+await unknownPage.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await unknownPage.keyboard.type("x");
+await unknownPage.waitForFunction(
+  () => window.__composerView()?.runtime?.paused === true,
+  undefined,
+  { timeout: 10000 },
+).catch(() => {});
+const unknownView = await unknownPage.evaluate(() => window.__composerView());
+const unknownAfter = await readRecord(unknownPage, v2Key(unknownScope));
+check("9a 未知版本 → 运行时暂停（明确阻断）", unknownView?.runtime?.paused === true, JSON.stringify(unknownView?.runtime));
+check("9b 未知版本记录未被覆盖", unknownAfter?.revision === 5 && unknownAfter?.state === unknownState,
+  JSON.stringify({ revision: unknownAfter?.revision, sameState: unknownAfter?.state === unknownState }));
+check("9c 未知版本未派发", !(unknownView?.state?.submissions ?? []).some((item) => item.status === "accepted"),
+  JSON.stringify((unknownView?.state?.submissions ?? []).map((item) => item.status)));
+await unknownPage.close();
+
 // ═══ 7. 两标签页同 scope 并发写：后写者冲突、不覆盖、不派发 ═══
-// 编辑器挂载本身会触发一次落盘（document-changed），所以编排必须确定：
+// 编辑器挂载本身会触发一次落盘，所以编排必须确定：
 // 先开 B（写 rev1）→ 再开 A（读 rev1、写 rev2）→ A 提交（rev3，accepted）
 // → B 提交（它的账本停在 rev1，与库中 rev3 冲突）⇒ 暂停、不覆盖、不派发。
 const raceScope = `idb-race-${Date.now()}`;
+const raceKey = v2Key(raceScope);
 const pageB = await context.newPage();
 const pageA = await context.newPage();
 const raceErrors = [];
@@ -241,45 +322,28 @@ async function openRacePage(target) {
   await target.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
   await target.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
 }
+const waitRevision = (target, min) => target.waitForFunction(async (key) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return false;
+  const rev = await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(key);
+    req.onsuccess = () => {
+      const rec = req.result;
+      resolve(typeof rec === "object" && rec ? (rec.revision ?? 0) : 0);
+    };
+    req.onerror = () => resolve(0);
+  });
+  return rev >= min;
+}, raceKey, { timeout: 15000, polling: 100 });
 await openRacePage(pageB);
-// B 的挂载落盘完成（确定性等待：库中 revision 到 1）。
-await pageB.waitForFunction(async (scope) => {
-  const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
-  });
-  if (!db) return false;
-  const rev = await new Promise((resolve) => {
-    const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
-    req.onsuccess = () => {
-      const rec = req.result;
-      resolve(typeof rec === "object" && rec ? (rec.revision ?? 0) : 0);
-    };
-    req.onerror = () => resolve(0);
-  });
-  return rev >= 1;
-}, raceScope, { timeout: 15000, polling: 100 });
+await waitRevision(pageB, 1);
 await openRacePage(pageA);
-await pageA.waitForFunction(async (scope) => {
-  const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
-  });
-  if (!db) return false;
-  const rev = await new Promise((resolve) => {
-    const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
-    req.onsuccess = () => {
-      const rec = req.result;
-      resolve(typeof rec === "object" && rec ? (rec.revision ?? 0) : 0);
-    };
-    req.onerror = () => resolve(0);
-  });
-  return rev >= 2;
-}, raceScope, { timeout: 15000, polling: 100 });
+await waitRevision(pageA, 2);
 // A 提交（它的账本 = rev2，与库一致）。
 await pageA.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
 await pageA.keyboard.type("标签A的提交");
@@ -307,20 +371,7 @@ check("7b 冲突方未被派发（无 accepted）",
 check("7c 先行标签页不受影响（仍 accepted）",
   viewA?.state?.submissions?.[0]?.status === "accepted",
   JSON.stringify(viewA?.state?.submissions?.[0]?.status));
-const raceRecord = await pageA.evaluate(async (scope) => {
-  const db = await new Promise((resolve) => {
-    const req = indexedDB.open("composer-rust-state", 1);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => resolve(null);
-  });
-  if (!db) return null;
-  return await new Promise((resolve) => {
-    const tx = db.transaction("scope", "readonly");
-    const req = tx.objectStore("scope").get(scope);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror = () => resolve(null);
-  });
-}, raceScope);
+const raceRecord = await readRecord(pageA, raceKey);
 const raceState = readState(raceRecord);
 check("7d 库中仍为先写者内容（未覆盖）",
   typeof raceState === "string" && raceState.includes("标签A的提交") && !raceState.includes("标签B的提交"),

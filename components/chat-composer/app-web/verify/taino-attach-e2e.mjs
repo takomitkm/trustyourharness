@@ -129,6 +129,65 @@ const rejection = await page.evaluate(() => document.querySelector('[data-testid
 check("6a 超限拒绝提示", rejection?.includes("huge.bin") === true, rejection);
 check("6b rail 不变", JSON.stringify(await cardIds()) === JSON.stringify(before), JSON.stringify(await cardIds()));
 
+// 8. Phase C：附件字节在 AssetStore（不进状态 JSON）；恢复按 id 解析；缺 blob 显示缺失
+await freshPage();
+const marker = "BYTES-MARKER-1234567890";
+await upload([{ name: "keep.txt", mimeType: "text/plain", buffer: Buffer.from(marker) }]);
+cards = await cardIds();
+const assetId8 = cards?.[0];
+const storedAsset = await page.evaluate(async (id) => {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("composer-rust-state", 2);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return await new Promise((resolve) => {
+    const tx = db.transaction("assets", "readonly");
+    const req = tx.objectStore("assets").get(id);
+    req.onsuccess = () => resolve(req.result !== undefined);
+    req.onerror = () => resolve(false);
+  });
+}, assetId8);
+check("8a 字节入 AssetStore（按 asset id）", storedAsset === true, JSON.stringify({ assetId8 }));
+await page.waitForTimeout(600);
+const persistedState = await page.evaluate(async () => {
+  const scope = new URL(location.href).searchParams.get("scope");
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("composer-rust-state", 2);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope + ":v2");
+    req.onsuccess = () => resolve(req.result?.state ?? null);
+    req.onerror = () => resolve(null);
+  });
+});
+check("8b 状态 JSON 不含附件字节", typeof persistedState === "string" && !persistedState.includes(marker), typeof persistedState === "string" ? `len=${persistedState.length}` : "null");
+// 删除字节（模拟 blob 丢失）→ reload → 卡片仍在、显示缺失、身份保留。
+await page.evaluate(async (id) => {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("composer-rust-state", 2);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  await new Promise((resolve) => {
+    const tx = db.transaction("assets", "readwrite");
+    tx.objectStore("assets").delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}, assetId8);
+await page.reload();
+await page.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await page.waitForFunction(() => document.querySelector('[data-testid="attachment-card"]') !== null, undefined, { timeout: 15000 });
+const restoredCards = await cardIds();
+check("8c reload 后卡片按 asset id 恢复", restoredCards?.length === 1 && restoredCards[0] === assetId8, JSON.stringify(restoredCards));
+check("8d 缺 blob 显示缺失（不伪造内容）", await page.evaluate(() => document.querySelector('[data-testid="attachment-missing"]') !== null));
+view = await composerView();
+check("8e 缺失附件的身份保留", (view.state.draft.snapshot.attachment_ids ?? []).includes(assetId8), JSON.stringify(view.state.draft.snapshot.attachment_ids));
+
 // 7. 零未捕获错误
 check("7a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
 
