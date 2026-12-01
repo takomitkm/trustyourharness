@@ -27,8 +27,10 @@ pub struct StoredScope {
 }
 
 thread_local! {
-    /// 待写快照（最新覆盖旧值）+ 写循环运行旗标。
-    static PENDING: std::cell::RefCell<Option<(String, String, Option<oneshot::Sender<bool>>)>> =
+    /// 待写快照（最新覆盖旧值）+ 等待者列表（被覆盖 job 的等待者并入新 job，
+    /// **不**提前回成功——覆盖写自己也可能 CAS 失败，提前回 true 会让 Runtime 在
+    /// 未落盘时派发；2026-12-01 CI 实录：两标签页冲突用例里冲突方出现 accepted）。
+    static PENDING: std::cell::RefCell<Option<(String, String, Vec<oneshot::Sender<bool>>)>> =
         const { std::cell::RefCell::new(None) };
     static WRITER_RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// per-tab（per-page）的 revision 账本：**跨写循环重启保留**。
@@ -93,27 +95,26 @@ pub async fn get(key: &str) -> Option<String> {
 /// 之后由写循环自己串行递增。起点不能用"首次写时现读库中 revision"——那会把别的
 /// 标签页已写的新 revision 当成自己的起点，**跨标签 CAS 永远不冲突**（静默覆盖对方）。
 ///
-/// 防抖覆盖：被新快照覆盖的旧 job，其 sender **必须回灌**（否则调用方永远收不到
-/// 结果 → 误判写失败 → Runtime 暂停）。旧 job 的快照本身可以丢弃（最新快照覆盖旧值，
-/// E3c 语义），但它的"完成信号"必须送达。
+/// 防抖覆盖：被新快照覆盖的旧 job，其等待者**并入新 job**，随新 job 的真实 CAS
+/// 结果一起回灌（最新快照覆盖旧值，E3c 语义）。**不提前回 `true`**——覆盖写自己
+/// 也可能 CAS 冲突失败；提前回成功会让 Runtime 在未落盘时派发（2026-12-01 CI 实录：
+/// 两标签页冲突用例里冲突方出现 accepted + paused 并存）。
 pub fn request_cas(
     key: &str,
     json: &str,
     initial_revision: u64,
 ) -> oneshot::Receiver<bool> {
     let (done_tx, done_rx) = oneshot::channel::<bool>();
-    let mut previous: Option<oneshot::Sender<bool>> = None;
+    let mut merged: Vec<oneshot::Sender<bool>> = Vec::new();
     PENDING.with(|cell| {
         let mut slot = cell.borrow_mut();
-        if let Some((_, _, done)) = slot.take() {
-            previous = done;
+        if let Some((_previous_key, _previous_json, previous_waiters)) = slot.take() {
+            // 旧 job 的等待者并入新 job：谁都还没有拿到结果，一起等这次写。
+            merged = previous_waiters;
         }
-        *slot = Some((key.to_string(), json.to_string(), Some(done_tx)));
+        merged.push(done_tx);
+        *slot = Some((key.to_string(), json.to_string(), merged));
     });
-    // 被覆盖的旧 job：回灌"已被更新快照取代"（不是失败——快照已由新 job 覆盖写）。
-    if let Some(done) = previous {
-        let _ = done.send(true);
-    }
     // 账本只在**首次**请求时用加载时读到的 revision 初始化；之后跨循环重启保留。
     LOCAL_REVISION.with(|cell| {
         if cell.get().is_none() {
@@ -132,7 +133,7 @@ pub fn request_cas(
         wasm_bindgen_futures::spawn_local(async move {
             loop {
                 let job = PENDING.with(|cell| cell.borrow_mut().take());
-                let Some((key, json, done)) = job else {
+                let Some((key, json, waiters)) = job else {
                     WRITER_RUNNING.with(|cell| cell.set(false));
                     return;
                 };
@@ -141,7 +142,7 @@ pub fn request_cas(
                 if ok {
                     LOCAL_REVISION.with(|cell| cell.set(Some(expected + 1)));
                 }
-                if let Some(done) = done {
+                for done in waiters {
                     let _ = done.send(ok);
                 }
             }
