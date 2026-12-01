@@ -197,11 +197,25 @@ pub struct BridgeCore {
 impl BridgeCore {
     /// clock：注入时钟（Web 建议 performance.now() 基准，防系统回拨）。
     /// ids：注入身份生成（Web 用 crypto.randomUUID，Desktop 用宿主生成）。
+    ///
+    /// 存储 revision 恒从 0 起（新会话）。
     pub fn new(
         config: RuntimeConfig,
         state: ScopeState,
         clock: Box<dyn Fn() -> u64 + Send>,
         ids: Box<dyn FnMut() -> String + Send>,
+    ) -> Self {
+        BridgeCore::with_persist_revision(config, state, clock, ids, 0)
+    }
+
+    /// 带存储 revision 恢复（任务 03：重载后 CAS 必须从库里真值起步，
+    /// 否则重载后的第一次写必然与"库中已有 revision"冲突）。
+    pub fn with_persist_revision(
+        config: RuntimeConfig,
+        state: ScopeState,
+        clock: Box<dyn Fn() -> u64 + Send>,
+        ids: Box<dyn FnMut() -> String + Send>,
+        persist_revision: u64,
     ) -> Self {
         BridgeCore {
             runtime: Runtime::restore_from_persisted(config, state),
@@ -209,7 +223,7 @@ impl BridgeCore {
             ids: Arc::new(Mutex::new(FnIds(Mutex::new(ids)))),
             revision: 0,
             next_ref: 0,
-            persist_revision: 0,
+            persist_revision,
             pending: BTreeMap::new(),
         }
     }

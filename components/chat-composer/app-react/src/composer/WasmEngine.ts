@@ -18,7 +18,8 @@ import {
 
 type WasmBridgeModule = {
   default: (init?: { module_or_path: string }) => Promise<void>;
-  WasmBridge: new (scope: string, stateJson: string | null) => {
+  // 任务 03：构造带存储 revision（重载后 CAS 从库里真值起步）。
+  WasmBridge: new (scope: string, stateJson: string | null, persistRevision?: number) => {
     snapshot(): string;
     dispatch(eventJson: string): string;
     ack(refId: number, outcomeJson: string): string;
@@ -43,7 +44,11 @@ export class WasmEngine {
   private timeouts = new Map<number, ReturnType<typeof setTimeout>>();
   private options: ComposerOptions;
 
-  private persist: { load(scope: string): Promise<string | null>; cas(scope: string, expected: number, stateJson: string): Promise<boolean> } | null;
+  private persist: {
+    load(scope: string): Promise<string | null>;
+    loadRecord?(scope: string): Promise<{ state: string; revision: number } | null>;
+    cas(scope: string, expected: number, stateJson: string): Promise<boolean>;
+  } | null;
 
   constructor(options: ComposerOptions, persist?: WasmEngine["persist"]) {
     this.options = options;
@@ -53,8 +58,20 @@ export class WasmEngine {
   async initialize(): Promise<void> {
     const module = (await import(/* @vite-ignore */ WASM_BRIDGE_JS)) as unknown as WasmBridgeModule;
     await module.default({ module_or_path: WASM_BINARY });
-    const persisted = (await this.persist?.load(this.options.scopeId)) ?? null;
-    this.bridge = new module.WasmBridge(this.options.scopeId, persisted);
+    // 任务 03：恢复时同时取回存储 revision（loadRecord 优先；无该能力时退回 load，
+    // revision = 0——内存/回环演示模式）。
+    let persisted: string | null = null;
+    let persistedRevision = 0;
+    if (this.persist?.loadRecord) {
+      const record = await this.persist.loadRecord(this.options.scopeId);
+      if (record) {
+        persisted = record.state;
+        persistedRevision = record.revision;
+      }
+    } else {
+      persisted = (await this.persist?.load(this.options.scopeId)) ?? null;
+    }
+    this.bridge = new module.WasmBridge(this.options.scopeId, persisted, persistedRevision);
     this.applySnapshot(JSON.parse(this.bridge.snapshot()));
     this.notify();
   }

@@ -58,7 +58,7 @@ const transport = {
   async lookup() { return { status: 'uncertain', reason: 'n/a' }; },
 };
 
-const bridge = new WasmBridge(scope, null);
+const bridge = new WasmBridge(scope, null, undefined);
 let view = JSON.parse(bridge.snapshot());
 const log = (tag, result) => console.log(`[${tag}] rev=${result.snapshot.revision} effects=${JSON.stringify(result.effects.map((ref) => `${ref.ref_id}:${ref.effect.type}`))} status=${JSON.stringify(result.snapshot.state.submissions.map((submission) => submission.status))}`);
 

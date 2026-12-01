@@ -54,7 +54,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const serverUrl = `http://127.0.0.1:${server.address().port}/`;
 
 const scope = 'node-e2e';
-const bridge = new WasmBridge(scope, null);
+const bridge = new WasmBridge(scope, null, undefined);
 let view = JSON.parse(bridge.snapshot());
 let holdMode = false;
 let heldSettlers = [];

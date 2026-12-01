@@ -103,6 +103,19 @@ const reloaded = await page.evaluate(() => {
 check('reload 后 Outbox 恢复', reloaded.count > 0 && reloaded.status === 'accepted', JSON.stringify(reloaded));
 check('reload 后文本正确', reloaded.text === '你好 Bridge', reloaded.text);
 
+// 任务 03：重载后**还能继续写**——恢复的存储 revision 必须进 Bridge，
+// 否则重载后的第一次 CAS 必冲突（expected=0 而库里 revision>0）。
+await page.getByTestId('editor').fill('reload 之后再写');
+await page.waitForFunction(() => window.composerTest.engine.getSnapshot().state.draft.snapshot.text === 'reload 之后再写', undefined, { timeout: 10000 });
+await page.getByTestId('editor').press('Enter');
+await page.waitForFunction(() => window.composerTest.engine.getSnapshot().state.submissions.length >= 2, undefined, { timeout: 10000 });
+await waitStatus('accepted');
+const afterReloadWrite = await snapshot();
+const second = afterReloadWrite.submissions.find((submission) => submission.text === 'reload 之后再写');
+check('重载后可继续提交（任务 03：revision 已恢复）', second?.status === 'accepted', JSON.stringify(afterReloadWrite.submissions));
+const statsAfter = await (await fetch(`${server.url}api/stats`)).json();
+check('重载后的提交到达宿主', statsAfter.messages.length === 2 && statsAfter.messages[1]?.snapshot?.text === 'reload 之后再写', JSON.stringify(statsAfter.messages.map((message) => message.snapshot.text)));
+
 // 无未捕获错误
 check('无未捕获页面错误', errors.length === 0, JSON.stringify(errors));
 

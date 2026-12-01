@@ -34,8 +34,13 @@ impl WasmBridge {
     /// 构造。scope = 会话身份（回执 receipt.scope 必须与之一致，否则 IdentityMismatch
     /// → uncertain——宿主配错身份时 FM15 的纪律正确兜底，D004 实录）。
     /// state_json = Some(持久化的 ScopeState JSON) 恢复（FM09）；None 全新。
+    /// persist_revision = 存储 revision（任务 03：重载后 CAS 从库里真值起步；None = 0）。
     #[wasm_bindgen(constructor)]
-    pub fn new(scope: String, state_json: Option<String>) -> Result<WasmBridge, JsValue> {
+    pub fn new(
+        scope: String,
+        state_json: Option<String>,
+        persist_revision: Option<u32>,
+    ) -> Result<WasmBridge, JsValue> {
         let scope = ScopeId::new(scope);
         let config = RuntimeConfig {
             scope: scope.clone(),
@@ -46,7 +51,13 @@ impl WasmBridge {
                 .map_err(|error| JsValue::from(format!("invalid persisted state: {error}")))?,
             None => ScopeState::new(scope, GenerationId::new("gen-0")),
         };
-        let core = BridgeCore::new(config, state, Box::new(now_ms), Box::new(next_id));
+        let core = BridgeCore::with_persist_revision(
+            config,
+            state,
+            Box::new(now_ms),
+            Box::new(next_id),
+            persist_revision.unwrap_or(0) as u64,
+        );
         Ok(WasmBridge { core, seq: 0 })
     }
 
