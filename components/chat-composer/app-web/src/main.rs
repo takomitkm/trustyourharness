@@ -333,6 +333,8 @@ struct LoopbackExecutor {
     acked_high_water: Rc<std::cell::Cell<u64>>,
     /// 受控失败场景（?persist=fail）：不回写 IDB，直接以 ok=false 回灌。
     persist_fail: bool,
+    /// 本标签启动时读到的记录 revision（CAS 起点；跨标签冲突据此判定）。
+    restored_revision: u64,
 }
 
 impl EffectExecutor for LoopbackExecutor {
@@ -353,7 +355,7 @@ impl EffectExecutor for LoopbackExecutor {
                 None
             } else {
                 // expected revision 由 idb 写循环自己维护（串行递增）——调用方不传。
-                Some(idb::request_cas(&self.scope.clone(), &json))
+                Some(idb::request_cas(&self.scope.clone(), &json, self.restored_revision))
             };
             // **句柄在异步任务里取**（不在这里取）：协程句柄要等 use_coroutine 首次
             // poll 后才回填——启动阶段第一次 dispatch 时它还是 None，在这里取会
@@ -708,20 +710,31 @@ fn app() -> Element {
         // 坏记录不静默当首次启动：记 error 后保留记录、全新台账从 revision+1 起写，
         // 避免下次启动再覆盖同一坏字节（"读失败不覆盖旧字节"）。
         #[cfg(target_arch = "wasm32")]
+        let restored_revision: u64;
+        #[cfg(target_arch = "wasm32")]
         let persisted = match idb::get_record(&session_scope).await {
             Some(record) => match serde_json::from_str::<ScopeState>(&record.state) {
-                Ok(state) => Some(state),
+                Ok(state) => {
+                    restored_revision = record.revision;
+                    Some(state)
+                }
                 Err(e) => {
                     // 坏记录不当首次启动：报错但保留库中字节（下次写从 revision+1 起，
                     // 不覆盖这份坏记录）。
                     web_sys::console::error_1(&format!("idb restore parse: {e}").into());
+                    restored_revision = record.revision.saturating_add(1);
                     None
                 }
             },
-            None => None,
+            None => {
+                restored_revision = 0;
+                None
+            }
         };
         #[cfg(not(target_arch = "wasm32"))]
         let persisted: Option<ScopeState> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let restored_revision: u64 = 0;
         let scope_state = persisted.unwrap_or_else(|| {
             ScopeState::new(
                 ScopeId::new(session_scope.clone()),
@@ -741,6 +754,7 @@ fn app() -> Element {
                 next_request_id: next_request_id_loop.clone(),
                 acked_high_water: acked_high_water_loop.clone(),
                 persist_fail,
+                restored_revision,
             },
             PlatformClock,
             PlatformIds(0),

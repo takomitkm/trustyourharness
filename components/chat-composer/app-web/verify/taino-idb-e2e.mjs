@@ -164,6 +164,69 @@ check("6c 写失败未落盘到 IDB", failRecord === null, JSON.stringify(failRe
 check("6d 写失败页零未捕获错误", failErrors.length === 0, JSON.stringify(failErrors));
 await failPage.close();
 
+// ═══ 7. 两标签页同 scope 并发写：后写者冲突、不覆盖、不派发 ═══
+// 两个页面在同一 origin ⇒ 同一 IndexedDB。两者启动时读到同一 revision（空库=0）；
+// A 先写并推进 revision；B 的写 CAS 起点仍是它启动时读到的 0 ⇒ 必冲突 ⇒
+// 不覆盖 A、不派发（FM14 暂停）。
+const raceScope = `idb-race-${Date.now()}`;
+const pageA = await context.newPage();
+const pageB = await context.newPage();
+const raceErrors = [];
+for (const p of [pageA, pageB]) {
+  p.on("pageerror", (e) => raceErrors.push(String(e).slice(0, 200)));
+  await p.goto(`${server.url}?editor=taino&scope=${raceScope}`);
+  await p.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+  await p.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+}
+// A 提交
+await pageA.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await pageA.keyboard.type("标签A的提交");
+await pageA.keyboard.press("Enter");
+await pageA.waitForFunction(
+  () => window.__composerView()?.state?.submissions?.[0]?.status === "accepted",
+  undefined,
+  { timeout: 15000 },
+);
+// B 提交（起点 revision 已过期）
+await pageB.evaluate(() => document.querySelector('[contenteditable="true"]').focus());
+await pageB.keyboard.type("标签B的提交");
+await pageB.keyboard.press("Enter");
+await pageB.waitForFunction(
+  () => window.__composerView()?.runtime?.paused === true,
+  undefined,
+  { timeout: 10000 },
+).catch(() => {});
+const viewB = await pageB.evaluate(() => window.__composerView());
+const viewA = await pageA.evaluate(() => window.__composerView());
+check("7a 后写标签页 CAS 冲突 → 暂停（FM14）", viewB?.runtime?.paused === true, JSON.stringify(viewB?.runtime));
+check("7b 冲突方未被派发（无 accepted）",
+  !(viewB?.state?.submissions ?? []).some((x) => x.status === "accepted"),
+  JSON.stringify((viewB?.state?.submissions ?? []).map((x) => x.status)));
+check("7c 先行标签页不受影响（仍 accepted）",
+  viewA?.state?.submissions?.[0]?.status === "accepted",
+  JSON.stringify(viewA?.state?.submissions?.[0]?.status));
+const raceRecord = await pageA.evaluate(async (scope) => {
+  const db = await new Promise((resolve) => {
+    const req = indexedDB.open("composer-rust-state", 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+  if (!db) return null;
+  return await new Promise((resolve) => {
+    const tx = db.transaction("scope", "readonly");
+    const req = tx.objectStore("scope").get(scope);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => resolve(null);
+  });
+}, raceScope);
+const raceState = readState(raceRecord);
+check("7d 库中仍为先写者内容（未覆盖）",
+  typeof raceState === "string" && raceState.includes("标签A的提交") && !raceState.includes("标签B的提交"),
+  JSON.stringify((raceState ?? "").slice(0, 160)));
+check("7e 并发页零未捕获错误", raceErrors.length === 0, JSON.stringify(raceErrors));
+await pageA.close();
+await pageB.close();
+
 check("5a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
 
 const failed = results.filter((item) => !item.pass);

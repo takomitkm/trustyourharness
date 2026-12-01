@@ -85,10 +85,9 @@ pub async fn get(key: &str) -> Option<String> {
 /// 请求持久化：记下最新快照，常驻写循环串行 CAS 落库。
 /// 返回 oneshot：写事务 complete → true；abort / 请求错误 / CAS 不匹配 → false。
 ///
-/// expected revision 由**写循环自己维护**（循环串行 ⇒ 天然串行递增）：调用方不传
-/// expected revision——否则同一批里连续两次 persist 会用同一个 expected，第二次必冲突。
-/// 跨标签页冲突检测：循环记住"本地已写到的 revision"，与库中当前 revision 不一致
-/// ⇒ 说明别的标签页写过 ⇒ 本次冲突失败（不覆盖对方）。
+/// expected revision：**起点来自本标签启动时读到的记录 revision**（initial_revision），
+/// 之后由写循环自己串行递增。起点不能用"首次写时现读库中 revision"——那会把别的
+/// 标签页已写的新 revision 当成自己的起点，**跨标签 CAS 永远不冲突**（静默覆盖对方）。
 ///
 /// 防抖覆盖：被新快照覆盖的旧 job，其 sender **必须回灌**（否则调用方永远收不到
 /// 结果 → 误判写失败 → Runtime 暂停）。旧 job 的快照本身可以丢弃（最新快照覆盖旧值，
@@ -96,6 +95,7 @@ pub async fn get(key: &str) -> Option<String> {
 pub fn request_cas(
     key: &str,
     json: &str,
+    initial_revision: u64,
 ) -> oneshot::Receiver<bool> {
     let (done_tx, done_rx) = oneshot::channel::<bool>();
     let mut previous: Option<oneshot::Sender<bool>> = None;
@@ -120,8 +120,9 @@ pub fn request_cas(
     });
     if !already {
         wasm_bindgen_futures::spawn_local(async move {
-            // 写循环自己的 revision 账本（跨 job 串行递增）。
-            let mut local_revision: Option<u64> = None;
+            // 写循环自己的 revision 账本（跨 job 串行递增）；
+            // 起点 = 本标签启动时读到的 revision（跨标签冲突据此判定）。
+            let mut local_revision: Option<u64> = Some(initial_revision);
             loop {
                 let job = PENDING.with(|cell| cell.borrow_mut().take());
                 let Some((key, json, done)) = job else {
@@ -145,9 +146,9 @@ pub fn request_cas(
     done_rx
 }
 
-/// 兼容旧调用方：fire-and-forget。
+/// 兼容旧调用方：fire-and-forget（起点 revision 0）。
 pub fn request_put(key: &str, json: &str) {
-    let _ = request_cas(key, json);
+    let _ = request_cas(key, json, 0);
 }
 
 /// 在一个 readwrite 事务内 compare + put；只在事务 complete 后返回 true。
