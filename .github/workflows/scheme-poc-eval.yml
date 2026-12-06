@@ -113,3 +113,30 @@ jobs:
           name: scheme-poc-bench
           path: poc/eval/poc-bench.log
           if-no-files-found: error
+
+  eval-guile-2204:
+    # Ubuntu 22.04 仍有 libguile-3.0-dev；当前 ubuntu-latest（resolute）没有。
+    # 保留一个独立的真实 Guile embedding 证据 job，避免把 SKIP 当 PASS。
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install Guile dev headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends guile-3.0 libguile-3.0-dev
+          guile --version | head -1
+      - name: Guile embedding test
+        working-directory: poc/eval
+        run: |
+          set -o pipefail
+          cargo run -p runtime-eval --features guile 2>&1 | tee runtime-eval-guile.log
+      - name: Upload Guile evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheme-runtime-eval-guile
+          path: poc/eval/runtime-eval-guile.log
+          if-no-files-found: error
