@@ -12,6 +12,7 @@ on:
     paths:
       - '.github/workflows/scheme-poc-eval.yml'
       - 'poc/eval/**'
+      - '.github/workflows/scheme-poc-p2.yml'
   workflow_dispatch:
 
 permissions:
@@ -83,3 +84,13 @@ jobs:
             poc/eval/runtime-eval.log
             poc/eval/probes.log
           if-no-files-found: error
+  phase2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Scheme Host unit tests
+        working-directory: poc/eval
+        run: cargo test -p scheme-host
