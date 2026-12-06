@@ -151,17 +151,19 @@ pub fn run_demo() -> Result<(), String> {
     );
 
     // POC-08：禁用/启用插件（B 依赖 A，两者都需重新可用）+ 状态机
-    let state_active = host.plugin_state("message-processing")
-        == Some(scheme_host::registry::PluginState::Active);
+    let state_active =
+        host.plugin_state("message-processing") == Some(scheme_host::registry::PluginState::Active);
     host.disable_plugin("message-processing")
         .map_err(|e| format!("disable B: {e}"))?;
     let state_disabled = host.plugin_state("message-processing")
         == Some(scheme_host::registry::PluginState::Disabled);
-    let disabled = host.call_string("plugin:process-message", vec!["x".into()]).is_err();
+    let disabled = host
+        .call_string("plugin:process-message", vec!["x".into()])
+        .is_err();
     host.enable_plugin("message-processing")
         .map_err(|e| format!("enable B: {e}"))?;
-    let state_enabled = host.plugin_state("message-processing")
-        == Some(scheme_host::registry::PluginState::Active);
+    let state_enabled =
+        host.plugin_state("message-processing") == Some(scheme_host::registry::PluginState::Active);
     let enabled = host
         .call_string("plugin:process-message", vec!["x".into()])
         .map(|s| s.contains("[formatted]"))
@@ -217,7 +219,12 @@ pub fn run_demo() -> Result<(), String> {
 
     let failed = checks.iter().filter(|(_, ok, _)| !ok).count();
     for (name, ok, detail) in &checks {
-        println!("{} {} — {}", if *ok { "PASS" } else { "FAIL" }, name, detail);
+        println!(
+            "{} {} — {}",
+            if *ok { "PASS" } else { "FAIL" },
+            name,
+            detail
+        );
     }
     println!("\n{}/{} checks passed", checks.len() - failed, checks.len());
     if failed > 0 {
@@ -295,7 +302,8 @@ pub fn run_bench() -> Result<String, String> {
         fresh
             .load_plugin(PLUGIN_A_MANIFEST, PLUGIN_A_SOURCE)
             .map_err(|e| format!("bench plugin load: {e}"))?;
-        fresh.unload_plugin("message-formatting")
+        fresh
+            .unload_plugin("message-formatting")
             .map_err(|e| format!("bench plugin unload: {e}"))?;
         plugin_us.push(t.elapsed().as_secs_f64() * 1e6);
     }

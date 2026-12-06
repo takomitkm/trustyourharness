@@ -22,13 +22,19 @@ fn check(name: &str, f: impl FnOnce() -> Result<String, String>) {
 
 fn main() {
     println!("== runtime-eval (Phase 1) ==");
-    println!("target={} os={}", std::env::consts::ARCH, std::env::consts::OS);
+    println!(
+        "target={} os={}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
 
     check("steel:init+eval+redefine", steel_embedding);
     #[cfg(all(target_os = "linux", feature = "guile"))]
     check("guile:embedding", guile_embedding);
     #[cfg(not(all(target_os = "linux", feature = "guile")))]
-    println!("SKIP  guile:embedding  (feature `guile` off; libguile dev headers unavailable on runner)");
+    println!(
+        "SKIP  guile:embedding  (feature `guile` off; libguile dev headers unavailable on runner)"
+    );
 
     check("steel:timings", steel_timings);
 }
@@ -136,16 +142,20 @@ fn guile_embedding() -> Result<String, String> {
         fn free(ptr: *mut std::os::raw::c_void);
     }
 
-    let cstr = |s: &str| CString::new(s).map_err(|e| format!("cstring: {e}"))?;
+    let cstr = |s: &str| -> Result<CString, String> {
+        CString::new(s).map_err(|e| format!("cstring: {e}"))
+    };
 
     unsafe {
         // 必须在主线程初始化一次 Guile。
         poc_guile_init();
-        let v = poc_guile_eval_long(cstr("(+ 1 2)")?.as_ptr());
+        let add_expr = cstr("(+ 1 2)")?;
+        let v = poc_guile_eval_long(add_expr.as_ptr());
         if v != 3 {
             return Err(format!("guile (+ 1 2) = {v}"));
         }
-        let s_ptr = poc_guile_eval_string(cstr("(string-append \"hello\" \"-guile\")")?.as_ptr());
+        let string_expr = cstr("(string-append \"hello\" \"-guile\")")?;
+        let s_ptr = poc_guile_eval_string(string_expr.as_ptr());
         if s_ptr.is_null() {
             return Err("guile string eval returned null".into());
         }
@@ -161,7 +171,8 @@ fn guile_embedding() -> Result<String, String> {
         }
         // Scheme -> Rust：注册 C 函数（由 Rust 侧链接进 shim）后从 Scheme 调用
         poc_guile_register_add();
-        let v = poc_guile_eval_long(cstr("(rust-add 2 3)")?.as_ptr());
+        let rust_add_expr = cstr("(rust-add 2 3)")?;
+        let v = poc_guile_eval_long(rust_add_expr.as_ptr());
         if v != 5 {
             return Err(format!("guile rust-add(2,3) = {v}"));
         }

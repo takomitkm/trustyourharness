@@ -251,7 +251,11 @@ impl SchemeHost {
         self
     }
 
-    pub fn call<T: FromSteelVal>(&mut self, name: &str, args: Vec<SteelVal>) -> Result<T, HostError> {
+    pub fn call<T: FromSteelVal>(
+        &mut self,
+        name: &str,
+        args: Vec<SteelVal>,
+    ) -> Result<T, HostError> {
         let value = self
             .engine
             .call_function_by_name_with_args(name, args)
@@ -282,8 +286,8 @@ impl SchemeHost {
     // ——————————————————————————————————————————————————————————
 
     pub fn load_plugin(&mut self, manifest_toml: &str, source: &str) -> Result<String, HostError> {
-        let manifest: PluginManifest = toml::from_str(manifest_toml)
-            .map_err(|e| HostError(format!("manifest parse: {e}")))?;
+        let manifest: PluginManifest =
+            toml::from_str(manifest_toml).map_err(|e| HostError(format!("manifest parse: {e}")))?;
         if manifest.id.trim().is_empty() {
             return Err(HostError("manifest id is empty".into()));
         }
@@ -587,7 +591,9 @@ impl SchemeHost {
             off
         };
         if !off.is_empty() {
-            let _ = self.engine.call_function_by_name_with_args(&off, Vec::new());
+            let _ = self
+                .engine
+                .call_function_by_name_with_args(&off, Vec::new());
         }
         Ok(())
     }
@@ -777,10 +783,8 @@ mod tests {
     #[test]
     fn timeout_is_error() {
         let mut host = SchemeHost::new();
-        let result = host.eval_with_timeout(
-            "(define (loop) (loop)) (loop)",
-            Duration::from_millis(300),
-        );
+        let result =
+            host.eval_with_timeout("(define (loop) (loop)) (loop)", Duration::from_millis(300));
         assert!(result.is_err());
     }
 
