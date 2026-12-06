@@ -61,6 +61,7 @@ jobs:
       - name: Build + run embedding evaluation
         working-directory: poc/eval
         run: |
+          set -o pipefail
           cargo run -p runtime-eval 2>&1 | tee runtime-eval.log
           {
             echo "== cargo.lock steel version =="
@@ -69,7 +70,9 @@ jobs:
 
       - name: CLI probes (Chez / Racket)
         working-directory: poc/eval
-        run: bash probes/run-probes.sh 2>&1 | tee probes.log
+        run: |
+          set -o pipefail
+          bash probes/run-probes.sh 2>&1 | tee probes.log
 
       - name: Upload evidence
         if: always()

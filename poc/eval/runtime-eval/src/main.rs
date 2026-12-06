@@ -25,10 +25,10 @@ fn main() {
     println!("target={} os={}", std::env::consts::ARCH, std::env::consts::OS);
 
     check("steel:init+eval+redefine", steel_embedding);
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "guile"))]
     check("guile:embedding", guile_embedding);
-    #[cfg(not(target_os = "linux"))]
-    println!("SKIP  guile:embedding  (linux-only shim)");
+    #[cfg(not(all(target_os = "linux", feature = "guile")))]
+    println!("SKIP  guile:embedding  (feature `guile` off; libguile dev headers unavailable on runner)");
 
     check("steel:timings", steel_timings);
 }
@@ -122,7 +122,7 @@ fn steel_timings() -> Result<String, String> {
     ))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "guile"))]
 fn guile_embedding() -> Result<String, String> {
     use std::ffi::{CStr, CString};
     use std::os::raw::{c_char, c_long};

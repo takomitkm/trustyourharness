@@ -17,7 +17,7 @@ cat > /tmp/chez-probe.scm <<'EOF'
 (define (add1 x) (+ x 1))
 (display (add1 41)) (newline)
 (define-syntax twice (syntax-rules () ((_ e) (begin e e))))
-(twice (display "macro-ok") (newline))
+(twice (begin (display "macro-ok") (newline)))
 (display (guard (e (#t (display "caught-error"))) (error "boom"))) (newline)
 EOF
 if command -v chez >/dev/null 2>&1; then
