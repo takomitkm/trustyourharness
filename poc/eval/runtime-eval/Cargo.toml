@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+# 需要系统 libguile-3.0-dev；CI 的 ubuntu-22.04 job 会开启。
+guile = []
+
 [dependencies]
 steel-core = "0.8.3"
 
