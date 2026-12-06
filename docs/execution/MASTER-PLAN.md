@@ -6,13 +6,13 @@
 | 阶段 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | Phase 0 | Repository Audit | ✅ 完成 | `docs/poc/00`–`02`；CI 47690323242 / 47690327474 |
-| Phase 1 | Scheme Runtime Evaluation | ✅ 完成（Guile embedding SKIP，已如实记录） | `docs/poc/03`；ADR 0001；run 47702383766 `eval` |
+| Phase 1 | Scheme Runtime Evaluation | ✅ 完成（Guile embedding SKIP，已如实记录） | `docs/poc/03`；ADR 0001；run 47703797764 `eval` |
 | Phase 2 | Minimal Scheme Host | ✅ 完成 | `poc/eval/host`；`cargo test -p scheme-host` |
 | Phase 3 | Core Capability Binding | ✅ 完成 | `poc/eval/markdown-core`；POC-05 PASS |
 | Phase 4 | Plugin System | ✅ 完成（2 插件/依赖/生命周期/清理） | `poc/eval/plugins`；POC-07/08 PASS |
 | Phase 5 | Emacs-like Object System | ✅ 完成（Function/Command/Hook/Advice/Mode/Reflection） | `poc/eval/host`；POC-06/09–13 PASS |
 | Phase 6 | Self-modification | ✅ 完成（Candidate/Validate/Activate/Rollback/Audit） | POC-15/16 PASS |
-| Phase 7 | POC Evaluation | ✅ 完成（16/16 checks + bench + 故障注入 + 边界审计） | `docs/poc/05`、`06`；run 47702383766 `phase2` |
+| Phase 7 | POC Evaluation | ✅ 完成（17/17 checks + bench + 故障注入 + 边界审计） | `docs/poc/05`、`06`；run 47703797764 `phase2` |
 
 ## 当前判定
 

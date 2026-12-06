@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-07
 - **分支**：`rewrite/scheme` @ `2b02fcf`（POC 实现与测试证据）
-- **证据工作流**：[scheme-poc-eval run 47702383766](https://github.com/takomitkm/trustyourharness/actions/runs/47702383766) ✅ success
+- **证据工作流**：[scheme-poc-eval run 47703797764](https://github.com/takomitkm/trustyourharness/actions/runs/47703797764) ✅ success
   （`eval` + `phase2` 两个 job）
 - **原始日志**：`poc/eval/runtime-eval.log`、`poc/eval/probes.log`、`poc/eval/poc-bench.log`
   （artifact 名 `scheme-runtime-eval` / `scheme-poc-bench`）
@@ -11,14 +11,14 @@
 
 | ID | 能力 | 状态 | 证据 |
 |---|---|---|---|
-| POC-01 | Scheme Runtime | ✅ PASS | `runtime-eval` 的 Steel `Engine::new` + `cargo test -p scheme-host`；run 47702383766 |
+| POC-01 | Scheme Runtime | ✅ PASS | `runtime-eval` 的 Steel `Engine::new` + `cargo test -p scheme-host`；run 47703797764 |
 | POC-02 | Scheme Eval | ✅ PASS | demo `(define (add1 x)...)` + eval；host 单测 `eval_and_call` |
 | POC-03 | Rust → Scheme | ✅ PASS | `SchemeHost::call_string("plugin:process-message", ...)` 真实调用 Plugin B |
-| POC-04 | Scheme → Rust | ✅ PASS | Plugin A/B 调 `core:render-markdown`（Rust）；`SchemeHost::register_fn` 单测 |
+| POC-04 | Scheme → Rust | ✅ PASS | Plugin A/B 调 `core:render-markdown`（Rust）；另绑定既有 `composer-intake::format_bytes`（`core:format-bytes`，demo 显示 `2 KB`） |
 | POC-05 | Markdown Renderer | ✅ PASS | `core:render-markdown` 输出 `<p><strong>hello</strong></p>`；插件链 `[formatted] ...` |
 | POC-06 | Function Registry | ✅ PASS | demo 反射包含 `plugin:process-message`；`registry.rs` + 反射 JSON |
 | POC-07 | Plugin Packaging（2 个） | ✅ PASS | `message-formatting` + `message-processing` 加载；依赖声明生效 |
-| POC-08 | Plugin Lifecycle | ✅ PASS | 加载/禁用/启用/卸载；卸载后函数不可调用、注册对象移除、插件列表清空 |
+| POC-08 | Plugin Lifecycle | ✅ PASS | 全状态机（Discovered→Validated→Loaded→Initialized→Active→Deactivating→Disabled→Unloaded）；卸载后函数不可调用/注册对象移除/插件列表清空 |
 | POC-09 | Hook | ✅ PASS | `run_hook("message-formatted","ping") -> ["[hook] ping"]` |
 | POC-10 | Advice | ✅ PASS | `[advised] [formatted] ...`；移除后恢复为 `[formatted] ...` |
 | POC-11 | Command | ✅ PASS | `run_command("process-message", ...)` 输出含格式化结果 |
@@ -34,6 +34,7 @@
 
 ```text
 PASS POC-05 Scheme 调用 Rust Markdown — <p><strong>hello</strong></p>
+PASS POC-04 Scheme 调用既有 Rust Core（composer-intake） — 2 KB
 PASS POC-07 两个插件已加载 — ["message-formatting", "message-processing"]
 PASS POC-06/13 反射含函数/命令/Hook/Advice/Mode — { ... }
 PASS POC-05 插件链真实调用 — [formatted] <p><strong>hi</strong></p>
@@ -45,11 +46,11 @@ PASS POC-12 Mode 启用/禁用 — { ... }
 PASS POC-15/16 重定义/激活/回滚 — "hello poc" -> "hi poc" -> "hello poc"
 PASS POC-16 审计记录 — [ ... ]
 PASS POC-14 Scheme 错误隔离 — eval(car 1) should return Err
-PASS POC-08 禁用/启用 — disabled_err=true enabled=true
+PASS POC-08 禁用/启用 — active=true disabled_state=true enabled_state=true disabled_err=true enabled=true
 PASS POC-08/14 故障注入（缺依赖/未授权能力/坏候选） — missing_dep=true bad_cap=true bad_candidate=true
-PASS POC-08 卸载清理（函数不可调用/注册对象移除） — call_err=true
+PASS POC-08 卸载清理（函数不可调用/注册对象移除/状态移除） — call_err=true
 PASS POC-08 全部卸载后插件列表清空 — []
-16/16 checks passed
+17/17 checks passed
 ```
 
 ## 3. 测试命令与结果
@@ -58,31 +59,31 @@ PASS POC-08 全部卸载后插件列表清空 — []
 cd poc/eval
 cargo test -p poc-markdown-core   # Markdown 渲染/转义/列表/fence 测试
 cargo test -p scheme-host         # eval/FFI/错误/超时/Markdown 能力
-cargo run -p poc-demo             # 16/16 checks
+cargo run -p poc-demo             # 17/17 checks
 cargo run -p poc-demo -- --bench  # 性能初测
 ```
 
-CI（run 47702383766）：
+CI（run 47703797764）：
 - `eval` job：Steel embedding PASS；Guile SKIP（缺 dev headers）；Chez/Racket CLI 探针输出；
 - `phase2` job：Markdown tests + scheme-host tests + POC demo + benchmark 全绿。
 
 ## 4. 性能初测（CI ubuntu-latest，单位 µs）
 
 ```text
-BENCH init_us p50=2110453 p95=3040452 p99=3040452 n=5
-BENCH call_us p50=3.59 p95=3.67 p99=4.51 n=1000
-BENCH render_us p50=3.52 p95=3.74 p99=4.68 n=1000
-BENCH hook_us p50=4.61 p95=4.74 p99=6.79 n=300
-BENCH advice_us p50=9.26 p95=9.65 p99=12.16 n=300
-BENCH plugin_load_unload_us p50=6655 p95=6671 p99=6671 n=3
-MEM rss_kb_before=58872 rss_kb_after=58872 delta=0
+BENCH init_us p50=1755058 p95=2515145 p99=2515145 n=5
+BENCH call_us p50=2.77 p95=2.91 p99=4.56 n=1000
+BENCH render_us p50=2.47 p95=2.70 p99=5.26 n=1000
+BENCH hook_us p50=3.35 p95=3.46 p99=3.85 n=300
+BENCH advice_us p50=6.42 p95=7.29 p99=12.90 n=300
+BENCH plugin_load_unload_us p50=6239 p95=6318 p99=6318 n=3
+MEM rss_kb_before=58856 rss_kb_after=58856 delta=0
 ```
 
 说明：
 - init 是 **2.11s**（2,110,453µs，首次 Kernel 构建）；call/render/hook/advice 为微秒级；
-  plugin load+unload 单次约 6.6ms。
+  plugin load+unload 单次约 6.2ms。
 - 样本量小（init n=5、plugin n=3），是**初步测量**，不构成生产性能结论。
-- RSS 在 5000 次调用前后相同（58872KB），**未观察到增长**；这只是短时间样本，
+- RSS 在 5000 次调用前后相同（58856KB），**未观察到增长**；这只是短时间样本，
   不是长稳结论。
 - 直接调用 Rust、Rust→Scheme→Rust、Scheme 插件链、Markdown 端到端四组对照中，
   POC 只完成了 POC 场景的单一测量；跨组直接对比留待正式迁移前。
