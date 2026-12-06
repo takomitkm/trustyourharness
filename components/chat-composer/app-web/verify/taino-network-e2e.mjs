@@ -60,7 +60,7 @@ check("2 LookupResult 恢复 accepted（FM25）", view.state.submissions[0]?.sta
 await page.evaluate(() => window.__composerTest({
   kind: "timeout",
   id: window.__composerView().state.submissions[0].id,
-  attempt: window.__composerView().state.submissions[0].attemptId,
+  attempt: window.__composerView().state.submissions[0].attempt,
 }));
 await page.waitForTimeout(600);
 view = await composerView();
@@ -132,7 +132,31 @@ if (view.state.submissions.length !== 1) {
 check("6 菜单点击第 3 项接受（Pick：替换写回，不提交）", view.state.submissions.length === 0
   && view.state.draft.snapshot.text === "@meeting-2026-11-14.md ", JSON.stringify(view.state.draft.snapshot.text));
 
-check("7a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
+// ═══ 7. 刷新后 uncertain 保持待确认、调用次数不增加（任务 02 完成标准 5）═══
+// 受控接收端（scenario=uncertain）已接纳消息但回执未交付 → 刷新后必须保持
+// uncertain（不自动重发），attempt/attempts 原样（调用次数不增加）。
+await freshPage("scenario=uncertain");
+await typeAndSubmit("reload uncertain msg");
+await page.waitForFunction(() => window.__composerView()?.state?.submissions?.[0]?.status === "uncertain", undefined, { timeout: 15000 });
+view = await composerView();
+const uncertainBefore = view.state.submissions[0];
+await page.reload();
+await page.waitForFunction(() => window.__composerView !== undefined, { timeout: 30000 });
+await page.waitForSelector('[contenteditable="true"]', { timeout: 15000 });
+await page.waitForTimeout(400);
+view = await composerView();
+const uncertainAfter = view.state.submissions[0];
+console.log("7 diag:", JSON.stringify({
+  before: { status: uncertainBefore?.status, attempts: uncertainBefore?.attempts, attempt: uncertainBefore?.attempt },
+  after: { status: uncertainAfter?.status, attempts: uncertainAfter?.attempts, attempt: uncertainAfter?.attempt },
+}));
+check("7a 刷新后仍为待确认（uncertain）", uncertainAfter?.status === "uncertain", JSON.stringify(uncertainAfter?.status));
+check("7b 刷新后调用次数不增加", uncertainAfter?.attempts === uncertainBefore?.attempts
+  && String(uncertainAfter?.attempt ?? "") === String(uncertainBefore?.attempt ?? ""),
+  JSON.stringify({ before: { attempts: uncertainBefore?.attempts, attempt: uncertainBefore?.attempt }, after: { attempts: uncertainAfter?.attempts, attempt: uncertainAfter?.attempt } }));
+check("7c 刷新后未开立轮次", !view.state.active_turn, view.state.active_turn);
+
+check("8a 零未捕获页面错误", errors.length === 0, JSON.stringify(errors));
 
 const failed = results.filter((item) => !item.pass);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

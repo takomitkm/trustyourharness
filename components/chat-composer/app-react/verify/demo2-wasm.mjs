@@ -12,7 +12,8 @@ const launchChannel = () => {
   return channel && channel !== "chromium" ? channel : undefined;
 };
 const browser = await chromium.launch({ channel: launchChannel(), headless: true });
-const page = await (await browser.newContext()).newPage();
+const context = await browser.newContext();
+const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => { errors.push(String(error)); console.log('[pageerror]', String(error).slice(0, 300)); });
 page.on('console', (message) => { const text = message.text(); if (message.type() === 'error' || text.includes('[wasm-engine]') || text.includes('Error')) console.log('[page]', text.slice(0, 300)); });
@@ -128,6 +129,101 @@ if (activeTurn) {
 }
 const statsAfter = await (await fetch(`${server.url}api/stats`)).json();
 check('重载后的提交在轮次结束后到达宿主', statsAfter.messages.some((message) => message.snapshot.text === 'reload 之后再写'), JSON.stringify(statsAfter.messages.map((message) => message.snapshot.text)));
+
+// 任务 03 完成标准 2：事务中止（put 已发出、事务完成前 abort）不能报成功，且可恢复。
+const abortScope = `wasm-abort-${Date.now()}`;
+const abortPage = await context.newPage();
+abortPage.on('pageerror', (error) => { errors.push(String(error)); console.log('[abort pageerror]', String(error).slice(0, 300)); });
+await abortPage.goto(`${server.url}?scope=${abortScope}&editor=text&wasm=1&timeout=5000`);
+await abortPage.waitForFunction(() => Boolean(window.composerTest?.engine));
+const statsBeforeAbort = (await (await fetch(`${server.url}api/stats`)).json()).messages.length;
+// 受控夹具：在 put 请求发出后、事务完成前 abort——只对"含 submission"的落盘生效。
+await abortPage.evaluate(() => {
+  const proto = IDBObjectStore.prototype;
+  const original = proto.put;
+  window.__origPut = original;
+  window.__abortFired = 0;
+  proto.put = function (value, ...rest) {
+    const request = original.call(this, value, ...rest);
+    let hasSubmission = false;
+    try {
+      const state = JSON.parse(value?.state ?? 'null');
+      hasSubmission = (state?.submissions?.length ?? 0) > 0;
+    } catch {
+      hasSubmission = false;
+    }
+    if (hasSubmission) {
+      window.__abortFired += 1;
+      const transaction = this.transaction;
+      queueMicrotask(() => { try { transaction.abort(); } catch { /* 已结束 */ } });
+    }
+    return request;
+  };
+});
+await abortPage.getByTestId('editor').fill('abort test');
+await abortPage.getByTestId('editor').press('Enter');
+await abortPage.waitForFunction(() => window.composerTest.engine.getSnapshot().paused === true, undefined, { timeout: 10000 });
+const abortView = await abortPage.evaluate(() => {
+  const view = window.composerTest.engine.getSnapshot();
+  return { paused: view.paused, abortFired: window.__abortFired, statuses: view.state.submissions.map((s) => s.status) };
+});
+const statsAfterAbort = (await (await fetch(`${server.url}api/stats`)).json()).messages.length;
+check('事务中止：未报成功（无 accepted）', abortView.abortFired > 0 && !abortView.statuses.includes('accepted'), JSON.stringify(abortView));
+check('事务中止：宿主未收到派发', statsAfterAbort === statsBeforeAbort, JSON.stringify({ before: statsBeforeAbort, after: statsAfterAbort }));
+check('事务中止：运行时暂停（可恢复失败路径）', abortView.paused === true, JSON.stringify(abortView));
+// 恢复：解除受控夹具（否则恢复后的落盘也会被 abort），再 resume →
+// 排队消息派发并接纳、到达宿主（不是卡死）。
+await abortPage.evaluate(() => { IDBObjectStore.prototype.put = window.__origPut; });
+await abortPage.evaluate(() => window.composerTest.engine.resume());
+await abortPage.waitForFunction(() => window.composerTest.engine.getSnapshot().state.submissions.some((s) => s.status === 'accepted'), undefined, { timeout: 10000 });
+const statsAfterResume = (await (await fetch(`${server.url}api/stats`)).json()).messages.length;
+check('事务中止后可恢复（resume → accepted → 宿主收到）', statsAfterResume === statsBeforeAbort + 1, JSON.stringify({ before: statsBeforeAbort, afterResume: statsAfterResume }));
+await abortPage.close();
+
+// 任务 03 完成标准 3：同 scope 两个宿主从旧 revision 写入，后提交者冲突、不覆盖、不派发。
+const conflictScope = `wasm-conflict-${Date.now()}`;
+const conflictB = await context.newPage();
+const conflictA = await context.newPage();
+for (const target of [conflictB, conflictA]) {
+  target.on('pageerror', (error) => { errors.push(String(error)); console.log('[conflict pageerror]', String(error).slice(0, 300)); });
+}
+await conflictB.goto(`${server.url}?scope=${conflictScope}&editor=text&wasm=1&timeout=5000`);
+await conflictB.waitForFunction(() => Boolean(window.composerTest?.engine));
+await conflictB.getByTestId('editor').fill('B draft');
+await conflictB.waitForTimeout(500); // 让 B 的防抖写落地（它的账本带上自己的 revision）
+await conflictA.goto(`${server.url}?scope=${conflictScope}&editor=text&wasm=1&timeout=5000`);
+await conflictA.waitForFunction(() => Boolean(window.composerTest?.engine));
+await conflictA.getByTestId('editor').fill('A wins');
+await conflictA.getByTestId('editor').press('Enter');
+await conflictA.waitForFunction(() => window.composerTest.engine.getSnapshot().state.submissions.some((s) => s.status === 'accepted'), undefined, { timeout: 10000 });
+const statsBeforeConflict = (await (await fetch(`${server.url}api/stats`)).json()).messages.length;
+await conflictB.getByTestId('editor').press('Enter'); // B 的账本停在 A 写之前 → CAS 冲突
+await conflictB.waitForFunction(() => window.composerTest.engine.getSnapshot().paused === true, undefined, { timeout: 10000 });
+const conflictBView = await conflictB.evaluate(() => {
+  const view = window.composerTest.engine.getSnapshot();
+  return { paused: view.paused, statuses: view.state.submissions.map((s) => s.status) };
+});
+check('两宿主冲突：后写者暂停且未 accepted', conflictBView.paused === true && !conflictBView.statuses.includes('accepted'), JSON.stringify(conflictBView));
+const conflictRecord = await conflictB.evaluate(async (scope) => {
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open('composer-bridge-state', 1);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return await new Promise((resolve) => {
+    const tx = db.transaction('scopes', 'readonly');
+    const req = tx.objectStore('scopes').get(scope);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => resolve(null);
+  });
+}, conflictScope);
+check('两宿主冲突：库中仍为先写者内容（未覆盖）', typeof conflictRecord?.state === 'string'
+  && conflictRecord.state.includes('A wins') && !conflictRecord.state.includes('B draft'),
+  JSON.stringify({ revision: conflictRecord?.revision, hasA: conflictRecord?.state?.includes('A wins'), hasB: conflictRecord?.state?.includes('B draft') }));
+const statsAfterConflict = (await (await fetch(`${server.url}api/stats`)).json()).messages.length;
+check('两宿主冲突：冲突方未派发到宿主', statsAfterConflict === statsBeforeConflict, JSON.stringify({ before: statsBeforeConflict, after: statsAfterConflict }));
+await conflictB.close();
+await conflictA.close();
 
 // 无未捕获错误
 check('无未捕获页面错误', errors.length === 0, JSON.stringify(errors));
