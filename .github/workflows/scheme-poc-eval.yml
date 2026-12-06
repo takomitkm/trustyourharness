@@ -31,14 +31,32 @@ jobs:
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Scheme runtimes
+      - name: Probe available Scheme packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            guile-3.0 libguile-3.0-dev chezscheme racket
-          guile --version | head -1
-          (chez --version || scheme --version) 2>&1 | head -1
-          racket --version
+          echo "== guile candidates =="
+          apt-cache search '^guile' | head -20
+          apt-cache search 'libguile.*dev' | head -20
+          echo "== chez candidates =="
+          apt-cache search chez | head -20
+          echo "== racket candidates =="
+          apt-cache search '^racket' | head -20
+
+      - name: Install available Scheme runtimes
+        run: |
+          # ubuntu-latest 当前镜像（resolute）没有 libguile-3.0-dev 的老名字；
+          # 逐个尝试可用包名，缺失者不阻塞 Steel embedding 证据。
+          for pkg in guile-3.0 guile-3.0-dev libguile-3.0-dev chezscheme chezscheme-dev racket; do
+            if apt-cache show "$pkg" >/dev/null 2>&1; then
+              echo "installing: $pkg"
+              sudo apt-get install -y --no-install-recommends "$pkg"
+            else
+              echo "unavailable: $pkg"
+            fi
+          done
+          (guile --version || true) 2>&1 | head -1
+          (chez --version || scheme --version || true) 2>&1 | head -1
+          (racket --version || true) 2>&1 | head -1
 
       - name: Build + run embedding evaluation
         working-directory: poc/eval
