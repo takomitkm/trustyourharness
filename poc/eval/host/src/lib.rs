@@ -1,12 +1,28 @@
-//! Minimal Scheme Host（Phase 2）：只封装 Steel Engine，不合并/改写任何既有模块。
-//! 职责：eval、注册 Rust 函数、调用 Scheme 函数、错误隔离、超时。
+//! Minimal Scheme Host + Emacs-like object system（POC Phase 2–6）。
+//!
+//! 边界：本 crate 是 POC 新增模块，不合并/改写任何既有模块。
+//! - `SchemeHost` 封装 Steel Engine：eval / Rust↔Scheme / 错误 / 超时。
+//! - `Registry` 保存 Function/Command/Hook/Advice/Mode/Plugin 元数据与审计。
+//! - 插件源码通过 `core:register-*` 原生函数声明注册对象；本 Host 负责生命周期。
+//!
+//! 重要边界：Steel 的 `InterruptHandler` 只能中断执行，**不是安全沙箱**；POC 不宣称
+//! 支持不可信插件隔离。
 
-use std::time::Duration;
+pub mod registry;
 
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
 use steel::rvals::{FromSteelVal, IntoSteelVal, SteelVal};
 use steel::steel_vm::engine::Engine;
 use steel::steel_vm::interrupt::InterruptHandler;
 use steel::steel_vm::register_fn::{RegisterFn, Wrapper};
+
+use registry::{
+    AdviceEntry, AuditEntry, Candidate, CommandMeta, FunctionMeta, HookHandler, ModeMeta,
+    PluginMeta, PluginState, Registry,
+};
 
 #[derive(Debug)]
 pub struct HostError(String);
@@ -16,16 +32,195 @@ impl std::fmt::Display for HostError {
         f.write_str(&self.0)
     }
 }
-
 impl std::error::Error for HostError {}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn sval(s: String) -> SteelVal {
+    s.into_steelval().unwrap_or(SteelVal::Void)
+}
+
+fn lock(registry: &Arc<Mutex<Registry>>) -> std::sync::MutexGuard<'_, Registry> {
+    registry
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 允许插件声明的 Capability。POC 只开放核心能力，不允许自造。
+const ALLOWED_CAPABILITIES: &[&str] = &["core:render-markdown"];
+
+#[derive(Debug, Deserialize)]
+pub struct PluginManifest {
+    pub id: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub entry: String,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub provides: Vec<String>,
+}
 
 pub struct SchemeHost {
     engine: Engine,
+    registry: Arc<Mutex<Registry>>,
 }
 
 impl SchemeHost {
     pub fn new() -> Self {
-        Self { engine: Engine::new() }
+        let registry = Arc::new(Mutex::new(Registry::default()));
+        let mut host = Self {
+            engine: Engine::new(),
+            registry,
+        };
+        host.install_core_bindings();
+        host
+    }
+
+    fn install_core_bindings(&mut self) {
+        // Phase 3：真实 Rust Markdown capability（不是 Mock）。
+        self.register_fn("core:render-markdown", |markdown: String| {
+            poc_markdown_core::render_markdown(&markdown)
+        });
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-function",
+            move |owner: String, name: String, description: String| -> String {
+                let mut reg = lock(&r);
+                if reg.functions.contains_key(&name) {
+                    return format!("ERR: function already registered: {name}");
+                }
+                reg.functions.insert(
+                    name.clone(),
+                    FunctionMeta {
+                        name: name.clone(),
+                        owner,
+                        description,
+                        replaceable: true,
+                        adviceable: true,
+                    },
+                );
+                format!("ok:{name}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-command",
+            move |owner: String, name: String, description: String, function: String| -> String {
+                let mut reg = lock(&r);
+                if reg.commands.contains_key(&name) {
+                    return format!("ERR: command already registered: {name}");
+                }
+                reg.commands.insert(
+                    name.clone(),
+                    CommandMeta {
+                        name: name.clone(),
+                        owner,
+                        description,
+                        function,
+                    },
+                );
+                format!("ok:{name}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-hook",
+            move |owner: String, hook: String, function: String| -> String {
+                let mut reg = lock(&r);
+                reg.hooks
+                    .entry(hook.clone())
+                    .or_default()
+                    .push(HookHandler { owner, function });
+                format!("ok:{hook}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-advice",
+            move |owner: String, target: String, function: String| -> String {
+                let mut reg = lock(&r);
+                reg.advices
+                    .entry(target.clone())
+                    .or_default()
+                    .push(AdviceEntry {
+                        owner,
+                        function,
+                        kind: "around".into(),
+                    });
+                format!("ok:{target}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:define-mode",
+            move |owner: String,
+                  name: String,
+                  description: String,
+                  on_function: String,
+                  off_function: String|
+                  -> String {
+                let mut reg = lock(&r);
+                if reg.modes.contains_key(&name) {
+                    return format!("ERR: mode already defined: {name}");
+                }
+                reg.modes.insert(
+                    name.clone(),
+                    ModeMeta {
+                        name: name.clone(),
+                        owner,
+                        description,
+                        on_function,
+                        off_function,
+                        enabled: false,
+                    },
+                );
+                format!("ok:{name}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-functions", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.functions.values().collect::<Vec<_>>()).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-commands", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.commands.values().collect::<Vec<_>>()).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-hooks", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.hooks).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-modes", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.modes.values().collect::<Vec<_>>()).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-plugins", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.plugins.values().collect::<Vec<_>>()).unwrap_or_default()
+        });
     }
 
     /// 运行时求值；返回最后一个值（无值返回 void）。
@@ -37,7 +232,6 @@ impl SchemeHost {
         Ok(values.into_iter().next_back().unwrap_or(SteelVal::Void))
     }
 
-    /// 注: 类型由 Steel 的 IntoSteelVal/FromSteelVal 决定，POC 的 DTO 映射在 binding 层。
     pub fn register_fn<Args, Ret, F>(&mut self, name: &'static str, func: F) -> &mut Self
     where
         Engine: RegisterFn<F, Wrapper<Args>, Ret>,
@@ -59,14 +253,468 @@ impl SchemeHost {
         T::from_steelval(&value).map_err(|e| HostError(format!("convert {name}: {e:?}")))
     }
 
-    /// 在限定时间内求值；超时返回 Err（不杀进程）。
-    pub fn eval_with_timeout(&mut self, source: &str, timeout: Duration) -> Result<SteelVal, HostError> {
+    pub fn call_string(&mut self, name: &str, args: Vec<String>) -> Result<String, HostError> {
+        let values = args.into_iter().map(sval).collect::<Vec<_>>();
+        self.call(name, values)
+    }
+
+    pub fn eval_with_timeout(
+        &mut self,
+        source: &str,
+        timeout: Duration,
+    ) -> Result<SteelVal, HostError> {
         let guard = InterruptHandler::new(&mut self.engine, timeout);
         guard.run_with_timeout(|| self.eval(source))
     }
 
     pub fn engine_mut(&mut self) -> &mut Engine {
         &mut self.engine
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // 插件生命周期（Phase 4）
+    // ——————————————————————————————————————————————————————————
+
+    pub fn load_plugin(&mut self, manifest_toml: &str, source: &str) -> Result<String, HostError> {
+        let manifest: PluginManifest = toml::from_str(manifest_toml)
+            .map_err(|e| HostError(format!("manifest parse: {e}")))?;
+        if manifest.id.trim().is_empty() {
+            return Err(HostError("manifest id is empty".into()));
+        }
+        {
+            let mut reg = lock(&self.registry);
+            if reg.plugins.contains_key(&manifest.id) {
+                return Err(HostError(format!("plugin already loaded: {}", manifest.id)));
+            }
+            for dep in &manifest.dependencies {
+                match reg.plugins.get(dep) {
+                    Some(meta) if meta.state == PluginState::Active => {}
+                    _ => {
+                        return Err(HostError(format!(
+                            "plugin {} requires active dependency {}",
+                            manifest.id, dep
+                        )))
+                    }
+                }
+            }
+            for cap in &manifest.capabilities {
+                if !ALLOWED_CAPABILITIES.contains(&cap.as_str()) {
+                    return Err(HostError(format!("capability not allowed: {cap}")));
+                }
+            }
+            reg.plugins.insert(
+                manifest.id.clone(),
+                PluginMeta {
+                    id: manifest.id.clone(),
+                    version: manifest.version.clone(),
+                    entry: manifest.entry.clone(),
+                    dependencies: manifest.dependencies.clone(),
+                    capabilities: manifest.capabilities.clone(),
+                    provides: manifest.provides.clone(),
+                    state: PluginState::Loaded,
+                },
+            );
+            reg.plugin_sources
+                .insert(manifest.id.clone(), source.to_string());
+        }
+
+        if let Err(e) = self.eval(source) {
+            let mut reg = lock(&self.registry);
+            if let Some(meta) = reg.plugins.get_mut(&manifest.id) {
+                meta.state = PluginState::Unloaded;
+            }
+            return Err(HostError(format!("plugin {} eval: {e}", manifest.id)));
+        }
+
+        for provided in &manifest.provides {
+            if self.engine.extract_value(provided).is_err() {
+                return Err(HostError(format!(
+                    "plugin {} did not define declared function {}",
+                    manifest.id, provided
+                )));
+            }
+        }
+
+        let mut reg = lock(&self.registry);
+        if let Some(meta) = reg.plugins.get_mut(&manifest.id) {
+            meta.state = PluginState::Active;
+        }
+        reg.audit.push(AuditEntry {
+            action: "plugin.load".into(),
+            target: manifest.id.clone(),
+            detail: format!("deps={:?}", manifest.dependencies),
+            at_ms: now_ms(),
+        });
+        Ok(format!("loaded:{}", manifest.id))
+    }
+
+    pub fn disable_plugin(&mut self, id: &str) -> Result<(), HostError> {
+        let function_names = {
+            let mut reg = lock(&self.registry);
+            let Some(meta) = reg.plugins.get_mut(id) else {
+                return Err(HostError(format!("unknown plugin: {id}")));
+            };
+            meta.state = PluginState::Disabled;
+            let names: Vec<String> = reg
+                .functions
+                .iter()
+                .filter(|(_, meta)| meta.owner == id)
+                .map(|(name, _)| name.clone())
+                .collect();
+            cleanup_plugin(&mut reg, id);
+            names
+        };
+        // Scheme 全局绑定无法真正 undefine；用错误 stub 覆盖，保证卸载后不再可调用。
+        for name in function_names {
+            let _ = self.engine.run(format!(
+                "(define ({} x) (error \"plugin disabled: {}\"))",
+                name, id
+            ));
+        }
+        let mut reg = lock(&self.registry);
+        reg.audit.push(AuditEntry {
+            action: "plugin.disable".into(),
+            target: id.into(),
+            detail: String::new(),
+            at_ms: now_ms(),
+        });
+        Ok(())
+    }
+
+    pub fn enable_plugin(&mut self, id: &str) -> Result<(), HostError> {
+        let source = {
+            let reg = lock(&self.registry);
+            let meta = reg
+                .plugins
+                .get(id)
+                .ok_or_else(|| HostError(format!("unknown plugin: {id}")))?;
+            if meta.state != PluginState::Disabled {
+                return Err(HostError(format!("plugin not disabled: {id}")));
+            }
+            reg.plugin_sources
+                .get(id)
+                .cloned()
+                .ok_or_else(|| HostError(format!("missing plugin source: {id}")))?
+        };
+        self.eval(&source)
+            .map_err(|e| HostError(format!("plugin {id} re-enable: {e}")))?;
+        let mut reg = lock(&self.registry);
+        let meta = reg
+            .plugins
+            .get_mut(id)
+            .ok_or_else(|| HostError(format!("unknown plugin: {id}")))?;
+        meta.state = PluginState::Active;
+        reg.audit.push(AuditEntry {
+            action: "plugin.enable".into(),
+            target: id.into(),
+            detail: String::new(),
+            at_ms: now_ms(),
+        });
+        Ok(())
+    }
+
+    pub fn unload_plugin(&mut self, id: &str) -> Result<(), HostError> {
+        {
+            let reg = lock(&self.registry);
+            if !reg.plugins.contains_key(id) {
+                return Err(HostError(format!("unknown plugin: {id}")));
+            }
+        }
+        let mut reg = lock(&self.registry);
+        if let Some(meta) = reg.plugins.get_mut(id) {
+            meta.state = PluginState::Unloaded;
+        }
+        cleanup_plugin(&mut reg, id);
+        reg.plugin_sources.remove(id);
+        reg.audit.push(AuditEntry {
+            action: "plugin.unload".into(),
+            target: id.into(),
+            detail: "functions/hooks/advices/commands/modes cleaned".into(),
+            at_ms: now_ms(),
+        });
+        Ok(())
+    }
+
+    pub fn plugin_state(&self, id: &str) -> Option<PluginState> {
+        lock(&self.registry).plugins.get(id).map(|m| m.state)
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // Command / Hook / Advice / Mode（Phase 5）
+    // ——————————————————————————————————————————————————————————
+
+    pub fn run_command(&mut self, name: &str, args: Vec<String>) -> Result<String, HostError> {
+        let function = {
+            let reg = lock(&self.registry);
+            reg.commands
+                .get(name)
+                .ok_or_else(|| HostError(format!("unknown command: {name}")))?
+                .function
+                .clone()
+        };
+        self.call_string(&function, args)
+    }
+
+    pub fn run_hook(&mut self, name: &str, payload: &str) -> Result<Vec<String>, HostError> {
+        let handlers = {
+            let reg = lock(&self.registry);
+            reg.hooks
+                .get(name)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|h| h.function)
+                .collect::<Vec<_>>()
+        };
+        let mut out = Vec::new();
+        for function in handlers {
+            match self.call_string(&function, vec![payload.to_string()]) {
+                Ok(value) => out.push(value),
+                Err(e) => out.push(format!("ERR:{e}")),
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn call_advised(&mut self, target: &str, args: Vec<String>) -> Result<String, HostError> {
+        let advices = {
+            let reg = lock(&self.registry);
+            reg.advices
+                .get(target)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| a.function)
+                .collect::<Vec<_>>()
+        };
+        let values = args.into_iter().map(sval).collect::<Vec<_>>();
+        if advices.is_empty() {
+            return self.call(target, values);
+        }
+        let original = self
+            .engine
+            .extract_value(target)
+            .map_err(|e| HostError(format!("advice target {target}: {e:?}")))?;
+        let mut result = SteelVal::Void;
+        for advice in advices {
+            let mut call_args = vec![original.clone()];
+            call_args.extend(values.clone());
+            result = self
+                .engine
+                .call_function_by_name_with_args(&advice, call_args)
+                .map_err(|e| HostError(format!("advice {advice}: {e:?}")))?;
+            // POC 限制：首轮只支持单个 around advice。
+            break;
+        }
+        String::from_steelval(&result).map_err(|e| HostError(format!("advice result: {e:?}")))
+    }
+
+    pub fn remove_advice(&mut self, target: &str, owner: &str) -> Result<bool, HostError> {
+        let mut reg = lock(&self.registry);
+        let removed = if let Some(entries) = reg.advices.get_mut(target) {
+            let before = entries.len();
+            entries.retain(|a| a.owner != owner);
+            before != entries.len()
+        } else {
+            false
+        };
+        reg.audit.push(AuditEntry {
+            action: "advice.remove".into(),
+            target: target.into(),
+            detail: format!("owner={owner}"),
+            at_ms: now_ms(),
+        });
+        Ok(removed)
+    }
+
+    pub fn enable_mode(&mut self, name: &str) -> Result<(), HostError> {
+        let on = {
+            let mut reg = lock(&self.registry);
+            let mode = reg
+                .modes
+                .get_mut(name)
+                .ok_or_else(|| HostError(format!("unknown mode: {name}")))?;
+            mode.enabled = true;
+            let on = mode.on_function.clone();
+            reg.enabled_modes.insert(name.to_string());
+            on
+        };
+        if !on.is_empty() {
+            self.call_string(&on, Vec::new())?;
+        }
+        Ok(())
+    }
+
+    pub fn disable_mode(&mut self, name: &str) -> Result<(), HostError> {
+        let off = {
+            let mut reg = lock(&self.registry);
+            let mode = reg
+                .modes
+                .get_mut(name)
+                .ok_or_else(|| HostError(format!("unknown mode: {name}")))?;
+            mode.enabled = false;
+            let off = mode.off_function.clone();
+            reg.enabled_modes.remove(name);
+            off
+        };
+        if !off.is_empty() {
+            self.call_string(&off, Vec::new())?;
+        }
+        Ok(())
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // Reflection
+    // ——————————————————————————————————————————————————————————
+
+    pub fn reflection_json(&self) -> Result<String, HostError> {
+        let reg = lock(&self.registry);
+        serde_json::to_string_pretty(&serde_json::json!({
+            "functions": reg.functions,
+            "commands": reg.commands,
+            "hooks": reg.hooks,
+            "advices": reg.advices,
+            "modes": reg.modes,
+            "plugins": reg.plugins,
+            "enabled_modes": reg.enabled_modes,
+        }))
+        .map_err(|e| HostError(format!("reflection: {e}")))
+    }
+
+    pub fn list_functions(&self) -> Vec<String> {
+        lock(&self.registry).functions.keys().cloned().collect()
+    }
+
+    pub fn list_plugins(&self) -> Vec<String> {
+        lock(&self.registry).plugins.keys().cloned().collect()
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // 自修改（Phase 6）
+    // ——————————————————————————————————————————————————————————
+
+    /// 定义并记录源码（供 candidate/rollback 使用）。
+    pub fn define_tracked_function(&mut self, name: &str, source: &str) -> Result<(), HostError> {
+        self.eval(source)?;
+        let mut reg = lock(&self.registry);
+        reg.function_sources
+            .insert(name.to_string(), source.to_string());
+        Ok(())
+    }
+
+    /// 候选实现：在独立 sandbox Engine 中验证，不接触主 Engine。
+    pub fn propose_change(&mut self, target: &str, new_source: &str) -> Result<bool, HostError> {
+        let old_source = {
+            let reg = lock(&self.registry);
+            reg.function_sources
+                .get(target)
+                .cloned()
+                .ok_or_else(|| HostError(format!("untracked function: {target}")))?
+        };
+        let mut sandbox = Engine::new_sandboxed();
+        sandbox
+            .run(new_source.to_string())
+            .map_err(|e| HostError(format!("candidate validation: {e:?}")))?;
+        sandbox
+            .extract_value(target)
+            .map_err(|e| HostError(format!("candidate did not define {target}: {e:?}")))?;
+        let mut reg = lock(&self.registry);
+        reg.candidates.insert(
+            target.to_string(),
+            Candidate {
+                old_source,
+                new_source: new_source.to_string(),
+                validated: true,
+            },
+        );
+        reg.audit.push(AuditEntry {
+            action: "candidate.validate".into(),
+            target: target.into(),
+            detail: "sandbox validation passed".into(),
+            at_ms: now_ms(),
+        });
+        Ok(true)
+    }
+
+    pub fn activate_change(&mut self, target: &str) -> Result<(), HostError> {
+        let candidate = {
+            let reg = lock(&self.registry);
+            reg.candidates
+                .get(target)
+                .cloned()
+                .ok_or_else(|| HostError(format!("no candidate for: {target}")))?
+        };
+        if !candidate.validated {
+            return Err(HostError(format!("candidate not validated: {target}")));
+        }
+        self.eval(&candidate.new_source)?;
+        let mut reg = lock(&self.registry);
+        reg.function_sources
+            .insert(target.to_string(), candidate.new_source.clone());
+        reg.audit.push(AuditEntry {
+            action: "candidate.activate".into(),
+            target: target.into(),
+            detail: "activated".into(),
+            at_ms: now_ms(),
+        });
+        Ok(())
+    }
+
+    pub fn rollback_change(&mut self, target: &str) -> Result<(), HostError> {
+        let candidate = {
+            let reg = lock(&self.registry);
+            reg.candidates
+                .get(target)
+                .cloned()
+                .ok_or_else(|| HostError(format!("no candidate for: {target}")))?
+        };
+        self.eval(&candidate.old_source)?;
+        let mut reg = lock(&self.registry);
+        reg.function_sources
+            .insert(target.to_string(), candidate.old_source.clone());
+        reg.audit.push(AuditEntry {
+            action: "candidate.rollback".into(),
+            target: target.into(),
+            detail: "rolled back to previous source".into(),
+            at_ms: now_ms(),
+        });
+        Ok(())
+    }
+
+    pub fn audit_json(&self) -> Result<String, HostError> {
+        let reg = lock(&self.registry);
+        serde_json::to_string_pretty(&reg.audit).map_err(|e| HostError(format!("audit: {e}")))
+    }
+}
+
+fn cleanup_plugin(reg: &mut Registry, id: &str) {
+    let function_names: Vec<String> = reg
+        .functions
+        .iter()
+        .filter(|(_, meta)| meta.owner == id)
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in function_names {
+        reg.functions.remove(&name);
+    }
+    reg.commands.retain(|_, meta| meta.owner != id);
+    for handlers in reg.hooks.values_mut() {
+        handlers.retain(|handler| handler.owner != id);
+    }
+    reg.hooks.retain(|_, handlers| !handlers.is_empty());
+    for entries in reg.advices.values_mut() {
+        entries.retain(|entry| entry.owner != id);
+    }
+    reg.advices.retain(|_, entries| !entries.is_empty());
+    let mode_names: Vec<String> = reg
+        .modes
+        .iter()
+        .filter(|(_, meta)| meta.owner == id)
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in mode_names {
+        reg.modes.remove(&name);
+        reg.enabled_modes.remove(&name);
     }
 }
 
@@ -100,7 +748,19 @@ mod tests {
     #[test]
     fn timeout_is_error() {
         let mut host = SchemeHost::new();
-        let result = host.eval_with_timeout("(define (loop) (loop)) (loop)", Duration::from_millis(300));
+        let result = host.eval_with_timeout(
+            "(define (loop) (loop)) (loop)",
+            Duration::from_millis(300),
+        );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn markdown_capability_is_real() {
+        let mut host = SchemeHost::new();
+        let html: String = host
+            .call("core:render-markdown", vec![sval("**hi**".into())])
+            .unwrap();
+        assert_eq!(html, "<p><strong>hi</strong></p>\n");
     }
 }

@@ -1,0 +1,6 @@
+id = "message-formatting"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = []
+capabilities = ["core:render-markdown"]
+provides = ["plugin:format-message", "plugin:format-hook"]

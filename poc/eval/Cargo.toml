@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["runtime-eval", "host"]
+members = ["runtime-eval", "host", "markdown-core", "poc-demo"]

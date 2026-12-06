@@ -1,0 +1,6 @@
+id = "message-processing"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = ["message-formatting"]
+capabilities = ["core:render-markdown"]
+provides = ["plugin:process-message", "plugin:advice-format"]
