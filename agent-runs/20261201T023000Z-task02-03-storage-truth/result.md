@@ -123,6 +123,19 @@
    同时出现 `accepted`（派发过）与 `paused`（写失败）。修法：被覆盖 job 的等待者**并入**
    新 job，随同一次 CAS 的真实结果一起回灌（commit d8a9870；run 46597568028 全绿）。
 
+9. **`Resume` 不重走持久化（任务 03 新 E2E 抓回）**：暂停前的那次 persist 已失败，
+   队列条目从未落盘；`Event::Resume` 只清 `paused` 不置 dirty ⇒ 恢复后既不重写也不派发，
+   直到用户再输入才被动解开——若此时直接 pump 又会绕过任务 01 的"写未确认不派发"闸门。
+   修法：Resume 置 dirty（重走持久化），落盘确认后才由 pump 派发（commit 14b8a73；
+   runtime 回归用例 `resume_after_failed_persist_repersists_then_dispatches_queued`）。
+10. **React `persist.ts` 对已结束事务 abort 会冒未捕获错误（任务 03 中止夹具抓回）**：
+    put 请求在事务 abort 后触发 `put.onerror`，其中再次 `transaction.abort()` 抛
+    InvalidStateError → pageerror（E2E 的"零未捕获错误"会红）。修法：`abortSafely()`
+    吞掉已结束事务的 abort（commit 14b8a73）。
+11. **网络 E2E 旧断言字段名误用（顺带修正）**：`ScopeState` 序列化是 snake_case
+    `attempt`，旧用例读 `attemptId`（undefined）——迟到超时用例可能"假绿"。
+    已改回 `attempt`，7a–7c 同时用 `attempt/attempts` 断言刷新后调用次数不增加。
+
 ## 已知问题 / 边界
 
 - 任务 04 的隔离目录钻取已完成：见 `agent-runs/20261201T023000Z` 之外的

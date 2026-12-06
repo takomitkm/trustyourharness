@@ -25,8 +25,10 @@
     "ac5019e",
     "3252e4c",
     "2dc8533",
-    "3f011f3"
+    "3f011f3",
+    "7a7fae4",
+    "14b8a73"
   ],
   "task_status": "completed",
-  "notes": "任务02 完成（两标签页 CAS 冲突 E2E 46587367002 + 旧格式兼容 46588186993 + admitting 窗口修正 46589573566 七套 E2E 全绿）；任务03 完成（GHA 46564547402 success，demo2-wasm 14/14）；任务04 部分（verify.sh 统一入口已进 CI e5df37d；剩隔离目录验证）；任务05 完成（current-status.md + 两个 README 现状/历史分离）。发现 7 处真缺陷（含跨标签 CAS 两处、事件循环句柄槽、admitting 窗口 E2E 竞态）。"
+  "notes": "任务02 完成（两标签页 CAS 冲突 E2E 46587367002 + 旧格式兼容 46588186993 + admitting 窗口修正 46589573566 七套 E2E 全绿）；任务03 完成（GHA 46564547402 success，demo2-wasm 14/14）；任务04 部分（verify.sh 统一入口已进 CI e5df37d；剩隔离目录验证）；任务05 完成（current-status.md + 两个 README 现状/历史分离）。发现 7 处真缺陷（含跨标签 CAS 两处、事件循环句柄槽、admitting 窗口 E2E 竞态）。 2026-12-07 补：02 刷新-uncertain 判据（network 7a–7c）+ 03 事务中止/双宿主冲突 E2E；顺带修 Resume 不重走持久化与 abort 已结束事务错误。GHA 47682905360 / 47682909614 success。"
 }
