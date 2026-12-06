@@ -106,3 +106,10 @@ jobs:
         run: |
           set -o pipefail
           cargo run -p poc-demo -- --bench 2>&1 | tee poc-bench.log
+      - name: Upload bench evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheme-poc-bench
+          path: poc/eval/poc-bench.log
+          if-no-files-found: error

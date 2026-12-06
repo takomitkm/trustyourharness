@@ -157,6 +157,25 @@ pub fn run_demo() -> Result<(), String> {
         format!("disabled_err={disabled} enabled={enabled}"),
     );
 
+    // POC-08/14 故障注入：缺依赖、未授权 capability、坏候选都必须拒绝。
+    let mut guard = scheme_host::SchemeHost::new();
+    let missing_dep = guard
+        .load_plugin(PLUGIN_B_MANIFEST, PLUGIN_B_SOURCE)
+        .is_err();
+    let bad_manifest = PLUGIN_A_MANIFEST.replace("core:render-markdown", "fs:write");
+    let bad_capability = guard.load_plugin(&bad_manifest, PLUGIN_A_SOURCE).is_err();
+    guard
+        .define_tracked_function("poc:bad", "(define (poc:bad x) x)")
+        .map_err(|e| format!("fault fixture define: {e}"))?;
+    let bad_candidate = guard
+        .propose_change("poc:bad", "(define (poc:bad x")
+        .is_err();
+    check(
+        "POC-08/14 故障注入（缺依赖/未授权能力/坏候选）",
+        missing_dep && bad_capability && bad_candidate,
+        format!("missing_dep={missing_dep} bad_cap={bad_capability} bad_candidate={bad_candidate}"),
+    );
+
     host.unload_plugin("message-processing")
         .map_err(|e| format!("unload B: {e}"))?;
     let after_unload = host.call_string("plugin:process-message", vec!["x".into()]);
