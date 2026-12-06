@@ -172,6 +172,11 @@ components/chat-composer/
    （不是分支头），审计时不要误认为新分支。
 9. **CI 步骤名漂移**：`composer-react.yml` 步骤名为 "Node 22"，实际 `node-version: 24`；
    只是标签陈旧，运行无影响（记录，不在 POC 范围修）。
+10. **仓库没有现成 Markdown Renderer**：Rust/TS 源码与 Cargo 依赖均无 Markdown 实现
+    （审计命令 `rg markdown` 空、`grep markdown Cargo.toml` 空）。任务书要求"优先使用项目
+    现有 Markdown Renderer"，与现状冲突。POC 按任务书冲突处理条款，新增独立
+    `poc/eval/markdown-core`（真实渲染，不是 Mock），并记录正式迁移前需决定是否提升为
+    Core Capability。
 
 ## 7. 未覆盖 / 未验证项（Phase 0 边界）
 

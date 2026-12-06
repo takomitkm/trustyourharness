@@ -1,0 +1,29 @@
+# MASTER-PLAN — TrustYourHarness 2.0 POC 执行总表
+
+- **唯一执行任务总表**；详细证据在 `docs/poc/` 与 `agent-runs/`。
+- **分支**：`rewrite/scheme`（Phase 0 起）
+
+| 阶段 | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| Phase 0 | Repository Audit | ✅ 完成 | `docs/poc/00`–`02`；CI 47690323242 / 47690327474 |
+| Phase 1 | Scheme Runtime Evaluation | ✅ 完成（Guile embedding SKIP，已如实记录） | `docs/poc/03`；ADR 0001；run 47702383766 `eval` |
+| Phase 2 | Minimal Scheme Host | ✅ 完成 | `poc/eval/host`；`cargo test -p scheme-host` |
+| Phase 3 | Core Capability Binding | ✅ 完成 | `poc/eval/markdown-core`；POC-05 PASS |
+| Phase 4 | Plugin System | ✅ 完成（2 插件/依赖/生命周期/清理） | `poc/eval/plugins`；POC-07/08 PASS |
+| Phase 5 | Emacs-like Object System | ✅ 完成（Function/Command/Hook/Advice/Mode/Reflection） | `poc/eval/host`；POC-06/09–13 PASS |
+| Phase 6 | Self-modification | ✅ 完成（Candidate/Validate/Activate/Rollback/Audit） | POC-15/16 PASS |
+| Phase 7 | POC Evaluation | ✅ 完成（16/16 checks + bench + 故障注入 + 边界审计） | `docs/poc/05`、`06`；run 47702383766 `phase2` |
+
+## 当前判定
+
+```text
+POC: GO（最小闭环通过）
+Production migration: 未开始；先解决文档 06 §E 的隔离/对比/接入问题
+```
+
+## 下一步（尚未排期）
+
+1. Guile 带 dev headers 的独立环境复测（仅在有该环境时）。
+2. 不可信插件隔离方案选型（进程/WASM/受限 Engine）。
+3. 与 Composer 运行链的 adapter 设计（不合并既有 crate）。
+4. WASM 路线单独立项评估。
