@@ -4,6 +4,14 @@
 name: scheme-poc-eval
 
 on:
+  # GitHub 的 workflow_dispatch 只能从默认分支发现 workflow 文件；本 POC 分支不是默认分支，
+  # 所以同时用 push 触发：推送本 workflow / POC eval 代码到 rewrite/scheme 时自动跑。
+  push:
+    branches:
+      - rewrite/scheme
+    paths:
+      - '.github/workflows/scheme-poc-eval.yml'
+      - 'poc/eval/**'
   workflow_dispatch:
 
 permissions:
