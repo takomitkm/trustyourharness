@@ -22,6 +22,15 @@ pub fn run_demo() -> Result<(), String> {
         html.clone(),
     );
 
+    let existing_core = host
+        .call_string("core:format-bytes", vec!["2048".into()])
+        .map_err(|e| format!("format-bytes: {e}"))?;
+    check(
+        "POC-04 Scheme 调用既有 Rust Core（composer-intake）",
+        existing_core == "2 KB",
+        existing_core.clone(),
+    );
+
     host.load_plugin(PLUGIN_A_MANIFEST, PLUGIN_A_SOURCE)
         .map_err(|e| format!("load A: {e}"))?;
     host.load_plugin(PLUGIN_B_MANIFEST, PLUGIN_B_SOURCE)

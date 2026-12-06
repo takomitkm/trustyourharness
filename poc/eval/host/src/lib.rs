@@ -91,6 +91,12 @@ impl SchemeHost {
             poc_markdown_core::render_markdown(&markdown)
         });
 
+        // 额外证明：Scheme 能调用**既有项目 crate**（composer-intake）的真实 Rust 能力，
+        // 不只是 POC 自己新增的 Markdown crate。
+        self.register_fn("core:format-bytes", |bytes: String| {
+            composer_intake::format_bytes(bytes.parse::<i64>().unwrap_or(-1))
+        });
+
         let r = self.registry.clone();
         self.register_fn(
             "core:register-function",
@@ -752,6 +758,15 @@ mod tests {
             Duration::from_millis(300),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn existing_core_capability_is_callable() {
+        let mut host = SchemeHost::new();
+        let formatted: String = host
+            .call("core:format-bytes", vec![sval("2048".into())])
+            .unwrap();
+        assert_eq!(formatted, "2 KB");
     }
 
     #[test]
