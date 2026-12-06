@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rustc-link-lib=guile-3.0");
         cc::Build::new()
             .file("c/guile_shim.c")
+            .include("/usr/include/guile/3.0")
             .warnings(false)
             .compile("poc_guile_shim");
     } else {

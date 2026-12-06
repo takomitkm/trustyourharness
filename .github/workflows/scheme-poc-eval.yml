@@ -139,7 +139,7 @@ jobs:
               echo "unavailable: $pkg" | tee -a guile-packages.log
             fi
           done
-          if [ -f /usr/include/libguile.h ]; then
+          if [ -f /usr/include/guile/3.0/libguile.h ] || [ -f /usr/include/libguile.h ]; then
             echo "GUILE_DEV=available" | tee -a guile-packages.log
           else
             echo "GUILE_DEV=unavailable" | tee -a guile-packages.log
@@ -148,7 +148,7 @@ jobs:
         working-directory: poc/eval
         run: |
           set -o pipefail
-          if [ -f /usr/include/libguile.h ]; then
+          if [ -f /usr/include/guile/3.0/libguile.h ] || [ -f /usr/include/libguile.h ]; then
             cargo run -p runtime-eval --features guile 2>&1 | tee runtime-eval-guile.log
           else
             echo "SKIP guile embedding: libguile.h unavailable on runner" | tee runtime-eval-guile.log
