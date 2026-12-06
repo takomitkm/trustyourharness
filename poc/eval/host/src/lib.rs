@@ -420,11 +420,10 @@ impl SchemeHost {
                 return Err(HostError(format!("unknown plugin: {id}")));
             }
         }
+        // 先禁用（把函数覆盖为错误 stub、清理注册对象），再从插件表移除。
+        self.disable_plugin(id)?;
         let mut reg = lock(&self.registry);
-        if let Some(meta) = reg.plugins.get_mut(id) {
-            meta.state = PluginState::Unloaded;
-        }
-        cleanup_plugin(&mut reg, id);
+        reg.plugins.remove(id);
         reg.plugin_sources.remove(id);
         reg.audit.push(AuditEntry {
             action: "plugin.unload".into(),
