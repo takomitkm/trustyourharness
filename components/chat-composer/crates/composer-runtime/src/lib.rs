@@ -324,7 +324,10 @@ impl Runtime {
             }
             Event::Resume => {
                 // FM24：恢复后队列从头推进——sending 标记没落盘的会重走持久化 + 派发。
+                // **必须重新落盘**：暂停前的那次 persist 已失败，队列条目/回执都还没
+                // 持久化；直接 pump 会绕过任务 01 的"写未确认不派发"闸门。
                 self.paused = false;
+                dirty = true;
             }
             Event::Close => {
                 self.closed = true;
@@ -954,6 +957,35 @@ mod tests {
             effect_ids(&effects).is_empty(),
             "无 queued 时 Resume 不派发"
         );
+    }
+
+    /// 任务 03：事务中止后恢复——Resume 必须重走持久化，落盘确认后才派发队列。
+    #[test]
+    fn resume_after_failed_persist_repersists_then_dispatches_queued() {
+        let clock = FixedClock(RefCell::new(100));
+        let mut ids = SeqIds(RefCell::new(0));
+        let mut runtime = fresh();
+        runtime.step(
+            Event::Edit {
+                snapshot: Snapshot::text("A"),
+            },
+            &clock,
+            &mut ids,
+        );
+        runtime.step(Event::Submit, &clock, &mut ids);
+        runtime.step(Event::Persisted { ok: false }, &clock, &mut ids);
+        assert!(runtime.is_paused(), "写失败暂停");
+        let effects = runtime.step(Event::Resume, &clock, &mut ids);
+        assert!(
+            effect_ids(&effects).is_empty(),
+            "恢复先落盘，不抢跑派发（任务 01 闸门）"
+        );
+        assert!(
+            effects.iter().any(|effect| matches!(effect, Effect::Persist(_))),
+            "恢复必须重走持久化"
+        );
+        let effects = runtime.step(Event::Persisted { ok: true }, &clock, &mut ids);
+        assert_eq!(effect_ids(&effects).len(), 1, "落盘确认后派发恰好一次");
     }
 
     /// FM23/24：回执落盘失败 → 暂扣 + flush 重放，绝不重发。

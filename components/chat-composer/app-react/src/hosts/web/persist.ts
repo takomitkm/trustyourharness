@@ -55,14 +55,23 @@ export async function openIdbStateStore(database: string): Promise<StatePersist>
         found.onsuccess = () => {
           const current = found.result;
           const currentRevision = current?.revision ?? 0;
+          // abort 可能对已结束的事务抛 InvalidStateError（请求错误回调里尤其常见）——
+          // 结果已由 onabort/onerror 结算，这里吞掉即可，不能让它冒成未捕获错误。
+          const abortSafely = () => {
+            try {
+              transaction.abort();
+            } catch {
+              /* 事务已结束 */
+            }
+          };
           if (currentRevision !== expectedRevision) {
             // CAS 不匹配：对方赢了——中止本事务，不覆盖（任务 03 完成标准 3）。
-            transaction.abort();
+            abortSafely();
             finish(false);
             return;
           }
           const put = store.put({ scope, revision: expectedRevision + 1, state: stateJson });
-          put.onerror = () => transaction.abort();
+          put.onerror = () => abortSafely();
         };
         found.onerror = () => reject(found.error);
         // 任务 03：成功只认**事务 complete**——put 请求成功不代表事务提交。
