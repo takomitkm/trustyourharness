@@ -5,8 +5,12 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginState {
+    Discovered,
+    Validated,
     Loaded,
+    Initialized,
     Active,
+    Deactivating,
     Disabled,
     Unloaded,
 }

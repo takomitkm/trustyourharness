@@ -150,20 +150,28 @@ pub fn run_demo() -> Result<(), String> {
         "eval(car 1) should return Err".into(),
     );
 
-    // POC-08：禁用/启用插件（B 依赖 A，两者都需重新可用）
+    // POC-08：禁用/启用插件（B 依赖 A，两者都需重新可用）+ 状态机
+    let state_active = host.plugin_state("message-processing")
+        == Some(scheme_host::registry::PluginState::Active);
     host.disable_plugin("message-processing")
         .map_err(|e| format!("disable B: {e}"))?;
+    let state_disabled = host.plugin_state("message-processing")
+        == Some(scheme_host::registry::PluginState::Disabled);
     let disabled = host.call_string("plugin:process-message", vec!["x".into()]).is_err();
     host.enable_plugin("message-processing")
         .map_err(|e| format!("enable B: {e}"))?;
+    let state_enabled = host.plugin_state("message-processing")
+        == Some(scheme_host::registry::PluginState::Active);
     let enabled = host
         .call_string("plugin:process-message", vec!["x".into()])
         .map(|s| s.contains("[formatted]"))
         .unwrap_or(false);
     check(
         "POC-08 禁用/启用",
-        disabled && enabled,
-        format!("disabled_err={disabled} enabled={enabled}"),
+        state_active && state_disabled && state_enabled && disabled && enabled,
+        format!(
+            "active={state_active} disabled_state={state_disabled} enabled_state={state_enabled} disabled_err={disabled} enabled={enabled}"
+        ),
     );
 
     // POC-08/14 故障注入：缺依赖、未授权 capability、坏候选都必须拒绝。
@@ -192,8 +200,10 @@ pub fn run_demo() -> Result<(), String> {
         .reflection_json()
         .map_err(|e| format!("reflection after unload: {e}"))?;
     check(
-        "POC-08 卸载清理（函数不可调用/注册对象移除）",
-        after_unload.is_err() && !reflection_after.contains("process-message"),
+        "POC-08 卸载清理（函数不可调用/注册对象移除/状态移除）",
+        after_unload.is_err()
+            && !reflection_after.contains("process-message")
+            && host.plugin_state("message-processing").is_none(),
         format!("call_err={}", after_unload.is_err()),
     );
 

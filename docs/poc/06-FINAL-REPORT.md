@@ -64,16 +64,16 @@
   (string-append "[advised] " (original message)))
 ```
 
-完整演示见 `cargo run -p poc-demo`（16/16 checks）。
+完整演示见 `cargo run -p poc-demo`（17/17 checks）。
 
 ## C. 测试证据
 
-- **CI**：[scheme-poc-eval run 47702383766](https://github.com/takomitkm/trustyourharness/actions/runs/47702383766)
+- **CI**：[scheme-poc-eval run 47703198544](https://github.com/takomitkm/trustyourharness/actions/runs/47703198544)
   - `eval` job ✅（Steel embedding PASS；Guile SKIP 因缺 dev headers；Chez/Racket CLI 探针）
-  - `phase2` job ✅（Markdown tests、host tests、demo 16/16、benchmark）
-- **端到端**：16/16 checks passed（详见 `05-POC-RESULTS.md` §2）。
-- **性能初测**（CI）：init p50=2.11s / p95=3.04s；call p50=3.59µs；render p50=3.52µs；
-  hook p50=4.61µs；advice p50=9.26µs；plugin load+unload p50=6.66ms；RSS delta=0（5000 calls）。
+  - `phase2` job ✅（Markdown tests、host tests、demo 17/17、benchmark）
+- **端到端**：17/17 checks passed（详见 `05-POC-RESULTS.md` §2）。
+- **性能初测**（CI）：init p50=2.24s / p95=3.20s；call p50=3.64µs；render p50=3.67µs；
+  hook p50=4.45µs；advice p50=9.32µs；plugin load+unload p50=8.15ms；RSS delta=0（5000 calls）。
 - **故障注入**：缺依赖/未授权 capability/坏候选/无限循环/Scheme 错误/卸载后调用 → 全部拒绝或隔离。
 - **回归**：Phase 0 同提交 Composer 基线 run 47690323242 / 47690327474 success。
 

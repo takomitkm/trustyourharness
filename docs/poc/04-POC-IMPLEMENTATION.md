@@ -59,7 +59,7 @@ Phase 2 回归（`cargo test -p scheme-host`）覆盖：eval+call、Rust 函数�
 
 ### 3.2 生命周期
 
-POC 实现状态：`Loaded → Active → Disabled → Unloaded`：
+POC 实现状态：`Discovered → Validated → Loaded → Initialized → Active → Deactivating → Disabled → Unloaded`（状态在 load/disable/unload 内逐步推进）：
 
 - `load_plugin(manifest, source)`：校验 → 记录 `Loaded` → eval → 校验 `provides` 都存在
   → `Active`。
@@ -149,7 +149,7 @@ git diff --name-status 1791ea6..HEAD                             -> 全部为 A�
 cd poc/eval
 cargo test -p poc-markdown-core
 cargo test -p scheme-host
-cargo run -p poc-demo          # 端到端 POC（15/15 checks）
+cargo run -p poc-demo          # 端到端 POC（17/17 checks）
 cargo run -p poc-demo -- --bench  # p50/p95/p99 + RSS
 ```
 

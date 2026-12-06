@@ -317,13 +317,25 @@ impl SchemeHost {
                     dependencies: manifest.dependencies.clone(),
                     capabilities: manifest.capabilities.clone(),
                     provides: manifest.provides.clone(),
-                    state: PluginState::Loaded,
+                    state: PluginState::Discovered,
                 },
             );
             reg.plugin_sources
                 .insert(manifest.id.clone(), source.to_string());
         }
 
+        {
+            let mut reg = lock(&self.registry);
+            if let Some(meta) = reg.plugins.get_mut(&manifest.id) {
+                meta.state = PluginState::Validated;
+            }
+        }
+        {
+            let mut reg = lock(&self.registry);
+            if let Some(meta) = reg.plugins.get_mut(&manifest.id) {
+                meta.state = PluginState::Loaded;
+            }
+        }
         if let Err(e) = self.eval(source) {
             let mut reg = lock(&self.registry);
             if let Some(meta) = reg.plugins.get_mut(&manifest.id) {
@@ -332,6 +344,12 @@ impl SchemeHost {
             return Err(HostError(format!("plugin {} eval: {e}", manifest.id)));
         }
 
+        {
+            let mut reg = lock(&self.registry);
+            if let Some(meta) = reg.plugins.get_mut(&manifest.id) {
+                meta.state = PluginState::Initialized;
+            }
+        }
         for provided in &manifest.provides {
             if self.engine.extract_value(provided).is_err() {
                 return Err(HostError(format!(
@@ -360,7 +378,7 @@ impl SchemeHost {
             let Some(meta) = reg.plugins.get_mut(id) else {
                 return Err(HostError(format!("unknown plugin: {id}")));
             };
-            meta.state = PluginState::Disabled;
+            meta.state = PluginState::Deactivating;
             let names: Vec<String> = reg
                 .functions
                 .iter()
@@ -368,6 +386,9 @@ impl SchemeHost {
                 .map(|(name, _)| name.clone())
                 .collect();
             cleanup_plugin(&mut reg, id);
+            if let Some(meta) = reg.plugins.get_mut(id) {
+                meta.state = PluginState::Disabled;
+            }
             names
         };
         // Scheme 全局绑定无法真正 undefine；用错误 stub 覆盖，保证卸载后不再可调用。
@@ -429,6 +450,9 @@ impl SchemeHost {
         // 先禁用（把函数覆盖为错误 stub、清理注册对象），再从插件表移除。
         self.disable_plugin(id)?;
         let mut reg = lock(&self.registry);
+        if let Some(meta) = reg.plugins.get_mut(id) {
+            meta.state = PluginState::Unloaded;
+        }
         reg.plugins.remove(id);
         reg.plugin_sources.remove(id);
         reg.audit.push(AuditEntry {
