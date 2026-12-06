@@ -8,9 +8,9 @@
 ## A. 架构结论
 
 - **最终选择 Runtime**：Steel 0.8.3（`steel-core`，lib 名 `steel`）。
-- **选择理由**：本机/CI 中唯一完成真实 Rust embedding 全链路的候选（初始化、eval、
-  Rust→Scheme、Scheme→Rust、重定义、错误、超时均有 PASS 证据）；纯 Rust、MIT/Apache-2.0；
-  无需系统级 dev headers。
+- **选择理由**：Steel 与 Guile 3.0.7 都完成了真实 Rust embedding 全链路（init、eval、
+  Rust→Scheme、Scheme→Rust）；POC 选 Steel 是因为纯 Rust crate、无需系统级 dev headers，
+  Guile 需要 `guile-3.0-dev` 与手写 C shim。Steel 还覆盖重定义、错误、超时测试；许可证 MIT/Apache-2.0。
 - **Rust/Scheme 边界**：
   - Rust：可信能力（Markdown 渲染、Host 对象系统、插件生命周期、审计、候选验证）；
   - Scheme：行为表达（插件函数、Hook/Advice 函数、Mode 生命周期函数、用户函数）；
@@ -68,12 +68,13 @@
 
 ## C. 测试证据
 
-- **CI**：[scheme-poc-eval run 47703797764](https://github.com/takomitkm/trustyourharness/actions/runs/47703797764)
-  - `eval` job ✅（Steel embedding PASS；Guile SKIP 因缺 dev headers；Chez/Racket CLI 探针）
+- **CI**：[scheme-poc-eval run 47706188152](https://github.com/takomitkm/trustyourharness/actions/runs/47706188152)
+  - `eval` job ✅（Steel embedding PASS；Chez/Racket CLI 探针）
+  - `eval-guile-2204` job ✅（安装 `guile-3.0-dev` 3.0.7，真实 Guile embedding PASS）
   - `phase2` job ✅（Markdown tests、host tests、demo 17/17、benchmark）
 - **端到端**：17/17 checks passed（详见 `05-POC-RESULTS.md` §2）。
-- **性能初测**（CI）：init p50=1.76s / p95=2.52s；call p50=2.77µs；render p50=2.47µs；
-  hook p50=3.35µs；advice p50=6.42µs；plugin load+unload p50=6.24ms；RSS delta=0（5000 calls）。
+- **性能初测**（CI）：init p50=2.17s / p95=3.11s；call p50=3.53µs；render p50=3.72µs；
+  hook p50=4.57µs；advice p50=9.48µs；plugin load+unload p50=7.03ms；RSS delta=0（5000 calls）。
 - **故障注入**：缺依赖/未授权 capability/坏候选/无限循环/Scheme 错误/卸载后调用 → 全部拒绝或隔离。
 - **回归**：Phase 0 同提交 Composer 基线 run 47690323242 / 47690327474 success。
 
@@ -105,8 +106,8 @@ git diff --name-status 1791ea6..HEAD                             -> 全部 A
 
 ### 未完成 / 未验证
 
-- Guile 真实 embedding（需带 `libguile-3.0-dev` 的独立环境）；
-- Chez/Racket 的 Rust embedding（当前仅 CLI，不算 embedding 证明）；
+- Guile 真实 embedding 已完成（ubuntu-22.04 + `guile-3.0-dev` 专用 job PASS，commit `4164de9`）；
+  未做生产集成/性能对比；Chez/Racket 的 Rust embedding 仍是 CLI 探针，不算 embedding 证明；
 - 不可信插件安全隔离（Steel `InterruptHandler` 不等于沙箱）；
 - 多 advice 链、异步 Hook、并发插件、注册表持久化；
 - WASM 路线（任务书要求单独立项）；

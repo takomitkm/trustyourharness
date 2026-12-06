@@ -25,8 +25,9 @@ poc/eval/
 - 未新建/修改主 workspace `components/chat-composer` 的 crate 或模块。
 - `poc-demo` 用 `include_str!` 嵌入两个 plugin 的 manifest 与 Scheme 源码；
   POC 不依赖 CLI 参数或运行目录，可重复执行。
-- `runtime-eval` 的 Guile shim 由 feature `guile` 门控；CI 当前无 `libguile-3.0-dev`，
-  因此明确 `SKIP`，不冒充通过（Phase 1 文档已记录）。
+- `runtime-eval` 的 Guile shim 由 feature `guile` 门控；ubuntu-latest 主 `eval` job 无
+  `libguile.h` 时明确打印 SKIP，而 ubuntu-22.04 的 `eval-guile-2204` job 安装
+  `guile-3.0-dev` 后真实 PASS（见 03 §3.1），不把 SKIP 当 PASS。
 
 ## 2. Runtime 封装（SchemeHost）
 
@@ -154,4 +155,5 @@ cargo run -p poc-demo -- --bench  # p50/p95/p99 + RSS
 ```
 
 CI：`.github/workflows/scheme-poc-eval.yml`（push 到 `rewrite/scheme` 自动触发；
-`eval` job 做运行时评估，`phase2` job 做 Host/Markdown/demo/bench）。
+`eval` job 做 Steel/CLI 运行时评估，`eval-guile-2204` job 做真实 Guile embedding，
+`phase2` job 做 Host/Markdown/demo/bench）。
