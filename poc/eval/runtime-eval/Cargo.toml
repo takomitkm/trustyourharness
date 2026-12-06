@@ -1,0 +1,11 @@
+[package]
+name = "runtime-eval"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+steel-core = "0.8.3"
+
+[build-dependencies]
+cc = "1"

@@ -1,0 +1,56 @@
+# Phase 1：Scheme Runtime Evaluation（Guile / Chez / Racket / Steel）
+# 只在手动触发时跑；POC 主工作流另行配置。
+# 证据：runtime-eval 的 PASS/FAIL 日志 + 各发行版库/头文件清单 + CLI 探针输出。
+name: scheme-poc-eval
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheme-poc-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Scheme runtimes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            guile-3.0 libguile-3.0-dev chezscheme racket
+          guile --version | head -1
+          (chez --version || scheme --version) 2>&1 | head -1
+          racket --version
+
+      - name: Build + run embedding evaluation
+        working-directory: poc/eval
+        run: |
+          cargo run -p runtime-eval 2>&1 | tee runtime-eval.log
+          {
+            echo "== cargo.lock steel version =="
+            grep -A2 'name = "steel-core"' Cargo.lock || true
+          } >> runtime-eval.log
+
+      - name: CLI probes (Chez / Racket)
+        working-directory: poc/eval
+        run: bash probes/run-probes.sh 2>&1 | tee probes.log
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheme-runtime-eval
+          path: |
+            poc/eval/runtime-eval.log
+            poc/eval/probes.log
+          if-no-files-found: error
