@@ -1,7 +1,7 @@
 # 03 · Scheme Runtime Evaluation（Phase 1）
 
 - **日期**：2026-12-07
-- **分支**：`rewrite/scheme` @ `4164de9`（证据 run 47706188152）
+- **分支**：`rewrite/scheme` @ `4164de9`（证据 commit；文档更新 `872e1da`）
 - **证据**：GitHub Actions `scheme-poc-eval.yml` run
   [47706188152](https://github.com/takomitkm/trustyourharness/actions/runs/47706188152) ✅ success；
   artifact `scheme-runtime-eval`（`runtime-eval.log`、`probes.log`）与

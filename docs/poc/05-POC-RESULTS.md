@@ -1,7 +1,7 @@
 # 05 · POC Results（Phase 7 验收报告）
 
 - **日期**：2026-12-07
-- **分支**：`rewrite/scheme` @ `4164de9`（POC 实现与测试证据）
+- **分支**：`rewrite/scheme` @ `4164de9`（证据 commit；文档更新 `872e1da`）
 - **证据工作流**：[scheme-poc-eval run 47706188152](https://github.com/takomitkm/trustyourharness/actions/runs/47706188152) ✅ success
   （`eval` + `eval-guile-2204` + `phase2` 三个 job 全部 success）
 - **原始日志**：`poc/eval/runtime-eval.log`、`poc/eval/runtime-eval-guile.log`、`poc/eval/probes.log`、`poc/eval/poc-bench.log`
