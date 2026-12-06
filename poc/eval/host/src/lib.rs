@@ -540,7 +540,7 @@ impl SchemeHost {
             on
         };
         if !on.is_empty() {
-            self.call_string(&on, Vec::new())?;
+            let _ = self.engine.call_function_by_name_with_args(&on, Vec::new());
         }
         Ok(())
     }
@@ -558,7 +558,7 @@ impl SchemeHost {
             off
         };
         if !off.is_empty() {
-            self.call_string(&off, Vec::new())?;
+            let _ = self.engine.call_function_by_name_with_args(&off, Vec::new());
         }
         Ok(())
     }
