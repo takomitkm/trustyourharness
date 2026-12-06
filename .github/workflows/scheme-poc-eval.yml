@@ -83,6 +83,7 @@ jobs:
           path: |
             poc/eval/runtime-eval.log
             poc/eval/probes.log
+            poc/eval/poc-bench.log
           if-no-files-found: error
   phase2:
     runs-on: ubuntu-latest
@@ -100,3 +101,8 @@ jobs:
       - name: POC end-to-end demo
         working-directory: poc/eval
         run: cargo run -p poc-demo
+      - name: POC benchmark
+        working-directory: poc/eval
+        run: |
+          set -o pipefail
+          cargo run -p poc-demo -- --bench 2>&1 | tee poc-bench.log

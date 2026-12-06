@@ -138,7 +138,23 @@ pub fn run_demo() -> Result<(), String> {
     check(
         "POC-14 Scheme 错误隔离",
         host.eval("(car 1)").is_err(),
-        "eval(car 1) returned Ok".into(),
+        "eval(car 1) should return Err".into(),
+    );
+
+    // POC-08：禁用/启用插件（B 依赖 A，两者都需重新可用）
+    host.disable_plugin("message-processing")
+        .map_err(|e| format!("disable B: {e}"))?;
+    let disabled = host.call_string("plugin:process-message", vec!["x".into()]).is_err();
+    host.enable_plugin("message-processing")
+        .map_err(|e| format!("enable B: {e}"))?;
+    let enabled = host
+        .call_string("plugin:process-message", vec!["x".into()])
+        .map(|s| s.contains("[formatted]"))
+        .unwrap_or(false);
+    check(
+        "POC-08 禁用/启用",
+        disabled && enabled,
+        format!("disabled_err={disabled} enabled={enabled}"),
     );
 
     host.unload_plugin("message-processing")
@@ -170,4 +186,115 @@ pub fn run_demo() -> Result<(), String> {
         return Err(format!("{failed} POC checks failed"));
     }
     Ok(())
+}
+
+/// POC 性能初测（Phase 7）。只在 Linux/CI 运行（内存读 /proc）。
+pub fn run_bench() -> Result<String, String> {
+    use std::time::Instant;
+
+    fn pct(values: &[f64]) -> (f64, f64, f64) {
+        if values.is_empty() {
+            return (0.0, 0.0, 0.0);
+        }
+        let mut sorted = values.to_vec();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let pick = |p: f64| {
+            let idx = ((sorted.len() as f64 - 1.0) * p).round() as usize;
+            sorted[idx.min(sorted.len() - 1)]
+        };
+        (pick(0.50), pick(0.95), pick(0.99))
+    }
+
+    let mut init_us = Vec::new();
+    for _ in 0..5 {
+        let t = Instant::now();
+        let _host = scheme_host::SchemeHost::new();
+        init_us.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+
+    let mut host = scheme_host::SchemeHost::new();
+    host.eval("(define (poc:echo x) (string-append x \"!\"))")
+        .map_err(|e| format!("bench define: {e}"))?;
+
+    let mut call_us = Vec::new();
+    for _ in 0..1000 {
+        let t = Instant::now();
+        host.call_string("poc:echo", vec!["x".into()])
+            .map_err(|e| format!("bench call: {e}"))?;
+        call_us.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+
+    let mut render_us = Vec::new();
+    for _ in 0..1000 {
+        let t = Instant::now();
+        host.call_string("core:render-markdown", vec!["**x**".into()])
+            .map_err(|e| format!("bench render: {e}"))?;
+        render_us.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+
+    host.load_plugin(PLUGIN_A_MANIFEST, PLUGIN_A_SOURCE)
+        .map_err(|e| format!("bench load A: {e}"))?;
+    host.load_plugin(PLUGIN_B_MANIFEST, PLUGIN_B_SOURCE)
+        .map_err(|e| format!("bench load B: {e}"))?;
+    let mut hook_us = Vec::new();
+    for _ in 0..300 {
+        let t = Instant::now();
+        host.run_hook("message-formatted", "x")
+            .map_err(|e| format!("bench hook: {e}"))?;
+        hook_us.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    let mut advice_us = Vec::new();
+    for _ in 0..300 {
+        let t = Instant::now();
+        host.call_advised("plugin:format-message", vec!["x".into()])
+            .map_err(|e| format!("bench advice: {e}"))?;
+        advice_us.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    let mut plugin_us = Vec::new();
+    for _ in 0..3 {
+        let mut fresh = scheme_host::SchemeHost::new();
+        let t = Instant::now();
+        fresh
+            .load_plugin(PLUGIN_A_MANIFEST, PLUGIN_A_SOURCE)
+            .map_err(|e| format!("bench plugin load: {e}"))?;
+        fresh.unload_plugin("message-formatting")
+            .map_err(|e| format!("bench plugin unload: {e}"))?;
+        plugin_us.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+
+    let rss_before = rss_kb();
+    for _ in 0..5000 {
+        host.call_string("poc:echo", vec!["x".into()])
+            .map_err(|e| format!("bench memory loop: {e}"))?;
+    }
+    let rss_after = rss_kb();
+    let rss_delta = rss_after.saturating_sub(rss_before);
+
+    let (i50, i95, i99) = pct(&init_us);
+    let (c50, c95, c99) = pct(&call_us);
+    let (r50, r95, r99) = pct(&render_us);
+    let (h50, h95, h99) = pct(&hook_us);
+    let (a50, a95, a99) = pct(&advice_us);
+    let (p50, p95, p99) = pct(&plugin_us);
+    Ok(format!(
+        "BENCH init_us p50={i50:.0} p95={i95:.0} p99={i99:.0} n=5\n\
+         BENCH call_us p50={c50:.2} p95={c95:.2} p99={c99:.2} n=1000\n\
+         BENCH render_us p50={r50:.2} p95={r95:.2} p99={r99:.2} n=1000\n\
+         BENCH hook_us p50={h50:.2} p95={h95:.2} p99={h99:.2} n=300\n\
+         BENCH advice_us p50={a50:.2} p95={a95:.2} p99={a99:.2} n=300\n\
+         BENCH plugin_load_unload_us p50={p50:.0} p95={p95:.0} p99={p99:.0} n=3\n\
+         MEM rss_kb_before={rss_before} rss_kb_after={rss_after} delta={rss_delta}"
+    ))
+}
+
+fn rss_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or(0)
 }
