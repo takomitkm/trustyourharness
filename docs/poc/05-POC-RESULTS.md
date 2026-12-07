@@ -1,7 +1,7 @@
 # 05 · POC Results（Phase 7 验收报告）
 
 - **日期**：2026-12-07
-- **分支**：`rewrite/scheme` @ `4164de9`（证据 commit；文档更新 `872e1da`）
+- **分支**：`rewrite/scheme` @ `4164de9`（证据 commit；文档更新 `872e1da`；12-07 转主线 `main=aa3329d`）
 - **证据工作流**：[scheme-poc-eval run 47706188152](https://github.com/takomitkm/trustyourharness/actions/runs/47706188152) ✅ success
   （`eval` + `eval-guile-2204` + `phase2` 三个 job 全部 success）
 - **原始日志**：`poc/eval/runtime-eval.log`、`poc/eval/runtime-eval-guile.log`、`poc/eval/probes.log`、`poc/eval/poc-bench.log`
@@ -105,7 +105,8 @@ MEM rss_kb_before=61924 rss_kb_after=61924 delta=0
 - 既有 Composer 基线（Phase 0）：`composer.yml` run 47690323242 success、
   `composer-react.yml` run 47690327474 success（同提交 `1791ea6`）。
 - POC 改动只新增 `poc/eval/**`、`.github/workflows/scheme-poc-eval.yml`、`docs/poc/**`、
-  `docs/adr/**`；`components/chat-composer` 0 文件变更；`main` 未动。
+  `docs/adr/**`；`components/chat-composer` 0 文件变更；POC 期间 `main` 未动
+  （`1791ea6`），12-07 用户确认后已 fast-forward 转主线 `main=aa3329d`。
 - 已检查现有 crate 边界未被合并/删除；新模块没有依赖 `app-web` 或既有 crate。
 - 没有删除/覆盖任何归档分支；`rewrite/scheme` 之外的 `archive/*` 未被触碰。
 

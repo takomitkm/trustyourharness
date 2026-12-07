@@ -133,7 +133,8 @@ git diff --name-status 1791ea6..HEAD                             -> 全部为 A�
 
 - 原有 Crate/Module/Protocol/Adapter/Bridge/Plugin 边界全部保留；
 - 没有合并任何既有模块；
-- `main` 未被改动（`main == origin/main == 1791ea6`）。
+- POC 期间 `main` 未被改动（`1791ea6`）；12-07 用户确认后 fast-forward 转主线
+  （`main == origin/main == aa3329d`）。
 
 ## 8. 已知实现限制
 

@@ -1,7 +1,7 @@
 # 06 · 最终交付报告（A–E）
 
 - **日期**：2026-12-07
-- **分支**：`rewrite/scheme`（POC 基线 `1791ea6`；POC 代码/文档全部在该分支）
+- **分支**：`rewrite/scheme`（POC 基线 `1791ea6`；POC 代码/文档全部在该分支；12-07 用户确认后 fast-forward 转主线 `main=aa3329d`）
 - **结论**：POC-01–18 最小闭环 **GO**；正式迁移前仍需补充隔离/对比/接入设计
 - **不宣称**：本 POC 不是完整产品，未接入 Composer 运行链，未验证不可信插件沙箱
 
@@ -87,7 +87,7 @@
 | 原有 Protocol/Adapter/Bridge 保留 | ✅ |
 | 是否出现职责合并 | ❌ 无 |
 | 新增拆分/模块理由 | ✅ 独立 `poc/eval` workspace；新 capability 因仓库无现成 Markdown renderer |
-| `main` 是否被改动 | ❌ 未改动（`main == origin/main == 1791ea6`） |
+| `main` 是否被改动 | POC 期间未改动（`1791ea6`）；12-07 用户确认后 fast-forward 转主线：`main == origin/main == aa3329d` |
 | 归档分支是否被删除/覆盖 | ❌ 未触碰 |
 
 证据命令：

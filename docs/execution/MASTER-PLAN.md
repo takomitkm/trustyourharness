@@ -1,7 +1,8 @@
 # MASTER-PLAN — TrustYourHarness 2.0 POC 执行总表
 
 - **唯一执行任务总表**；详细证据在 `docs/poc/` 与 `agent-runs/`。
-- **分支**：`rewrite/scheme`（Phase 0 起）
+- **分支**：Phase 0–7 在 `rewrite/scheme`；12-07 用户确认后 fast-forward 转主线
+  （`main=aa3329d`，`rewrite/scheme` 保留为历史工作分支）
 
 | 阶段 | 内容 | 状态 | 证据 |
 |---|---|---|---|
