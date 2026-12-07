@@ -68,6 +68,8 @@ CI（run 47706188152，三个 job 全 success）：
 - `eval-guile-2204` job：安装 `guile-3.0-dev` 3.0.7，真实 `PASS guile:embedding`（eval、Rust→Scheme、Scheme→Rust）；
 - `phase2` job：Markdown tests + scheme-host tests + POC demo + benchmark 全绿。
 
+转主线后在 `main` @ `aa3329d` 手动 dispatch run 47737114852，同样三个 job 全 success。
+
 ## 4. 性能初测（CI ubuntu-latest，单位 µs）
 
 ```text

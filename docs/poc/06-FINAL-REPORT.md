@@ -72,6 +72,8 @@
   - `eval` job ✅（Steel embedding PASS；Chez/Racket CLI 探针）
   - `eval-guile-2204` job ✅（安装 `guile-3.0-dev` 3.0.7，真实 Guile embedding PASS）
   - `phase2` job ✅（Markdown tests、host tests、demo 17/17、benchmark）
+- **转主线后复验**：[run 47737114852](https://github.com/takomitkm/trustyourharness/actions/runs/47737114852)
+  在 `main` @ `aa3329d` 上手动 dispatch，`eval`/`eval-guile-2204`/`phase2` 三 job 全 success。
 - **端到端**：17/17 checks passed（详见 `05-POC-RESULTS.md` §2）。
 - **性能初测**（CI）：init p50=2.17s / p95=3.11s；call p50=3.53µs；render p50=3.72µs；
   hook p50=4.57µs；advice p50=9.48µs；plugin load+unload p50=7.03ms；RSS delta=0（5000 calls）。
