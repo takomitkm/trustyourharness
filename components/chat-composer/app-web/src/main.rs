@@ -970,6 +970,7 @@ fn app() -> Element {
         #[cfg(target_arch = "wasm32")]
         let plugin_context: std::rc::Rc<composer_plugin_api::Context> = use_hook(|| {
             std::rc::Rc::new({
+            global_eval("console.log('s5: scheme init begin');");
             use scheme_composer_adapter::SchemeComposerAdapter;
             let mut host = scheme_host::SchemeHost::new();
             host.load_plugin(
@@ -988,7 +989,9 @@ fn app() -> Element {
                 include_str!("../../../../poc/eval/plugins/word-count/manifest.toml"),
                 include_str!("../../../../poc/eval/plugins/word-count/main.scm"),
             ).expect("load scheme word-count");
-                SchemeComposerAdapter::new().sync(host).expect("scheme adapter sync")
+                let ctx = SchemeComposerAdapter::new().sync(host).expect("scheme adapter sync");
+                global_eval("console.log('s5: scheme init done');");
+                ctx
             })
         });
         #[cfg(not(target_arch = "wasm32"))]
