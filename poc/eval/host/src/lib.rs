@@ -11,7 +11,9 @@
 pub mod registry;
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use steel::rvals::{FromSteelVal, IntoSteelVal, SteelVal};
@@ -35,10 +37,20 @@ impl std::fmt::Display for HostError {
 impl std::error::Error for HostError {}
 
 fn now_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
+    // wasm32-unknown-unknown 没有 std 时钟：SystemTime::now() 会 panic
+    // （"time not implemented on this platform"），panic 在 wasm 里直接 abort
+    // 整个实例（JS 侧表现为后续事件全失联）。审计时间戳不是行为判据，wasm 下固定 0。
+    #[cfg(target_arch = "wasm32")]
+    {
+        0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    }
 }
 
 fn sval(s: String) -> SteelVal {
