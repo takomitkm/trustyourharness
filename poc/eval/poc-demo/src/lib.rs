@@ -315,10 +315,15 @@ pub fn run_demo() -> Result<(), String> {
     let wc = host
         .run_command("wordcount.current", vec!["one two".into()])
         .map_err(|e| format!("wordcount: {e}"))?;
+    let wc_fmt = host
+        .run_command("wordcount.format", vec!["one two".into()])
+        .map_err(|e| format!("wordcount format: {e}"))?;
     check(
-        "S2 Scheme word-count 命令（Rust CORE 统一口径）",
-        wc == "2 words · 7 chars · 1 lines",
-        wc.clone(),
+        "S2 Scheme word-count 命令（JSON 消费面 + 人读格式）",
+        wc.contains("\"words\":2")
+            && wc.contains("\"chars\":7")
+            && wc_fmt == "2 words · 7 chars · 1 lines",
+        format!("{wc} | {wc_fmt}"),
     );
 
     let set = host

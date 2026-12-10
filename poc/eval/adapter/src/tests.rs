@@ -44,7 +44,8 @@ mod tests {
             .unwrap()
             .invoke(&Value::String("one two".into()))
             .unwrap();
-        assert_eq!(result.as_str().unwrap(), "2 words · 7 chars · 1 lines");
+        assert_eq!(result["words"], 2);
+        assert_eq!(result["chars"], 7);
 
         let slots = ctx.get::<Slots>().unwrap();
         let views = slots.slot_views("attachment.card.tools");
