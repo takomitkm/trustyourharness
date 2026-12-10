@@ -11,6 +11,7 @@
 //! - native 必须在安装 Host 的同一线程调用命令/候选源（文档化约束）。
 
 use std::cell::RefCell;
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 use composer_plugin_api::{
@@ -24,7 +25,9 @@ use serde_json::Value;
 mod tests;
 
 thread_local! {
-    pub(crate) static HOST: RefCell<Option<SchemeHost>> = const { RefCell::new(None) };
+    // Steel Engine 在线程 TLS 析构阶段 drop 会 panic（CI 实测 SIGABRT）；
+    // 用 ManuallyDrop 故意保持进程级存活（wasm32 单线程=进程级，native 同线程复用）。
+    pub(crate) static HOST: RefCell<Option<ManuallyDrop<SchemeHost>>> = const { RefCell::new(None) };
 }
 
 #[derive(Debug)]
@@ -213,13 +216,13 @@ impl SchemeComposerAdapter {
 
         // 把已解析的骨架先存回 host（保活函数定义），再安装到 TLS。
         HOST.with(|cell| {
-            *cell.borrow_mut() = Some(host);
+            *cell.borrow_mut() = Some(ManuallyDrop::new(host));
         });
         Ok(ctx)
     }
 
     /// 取回当前线程安装的 Host（测试/卸载用）。
-    pub fn take_host(&self) -> Result<SchemeHost, AdapterError> {
+    pub fn take_host(&self) -> Result<ManuallyDrop<SchemeHost>, AdapterError> {
         HOST.with(|cell| cell.borrow_mut().take().ok_or(AdapterError::NoHost))
     }
 }
