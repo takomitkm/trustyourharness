@@ -768,6 +768,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "poc-editor-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "poc-fs-core"
+version = "0.1.0"
+
+[[package]]
 name = "poc-markdown-core"
 version = "0.1.0"
 
@@ -956,6 +967,8 @@ name = "scheme-host"
 version = "0.1.0"
 dependencies = [
  "composer-intake",
+ "poc-editor-core",
+ "poc-fs-core",
  "poc-markdown-core",
  "serde",
  "serde_json",

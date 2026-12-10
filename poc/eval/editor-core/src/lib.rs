@@ -4,7 +4,7 @@
 //! 否则各插件各写一套口径必然漂移（同 Rust CORE 不下沉到 Scheme 的纪律）。
 
 /// 编辑器文本统计结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct EditorStats {
     /// 字符数（含空白，按 Unicode 标量计）。
     pub chars: usize,

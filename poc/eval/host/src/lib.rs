@@ -377,13 +377,11 @@ impl SchemeHost {
         //   word-count / slash-commands / file-completion
         // ——————————————————————————————————————————————————————————
 
-        let r = self.registry.clone();
         self.register_fn("core:editor-stats", move |text: String| -> String {
             let stats = poc_editor_core::editor_stats(&text);
             serde_json::to_string(&stats).unwrap_or_default()
         });
 
-        let r = self.registry.clone();
         self.register_fn("core:format-editor-stats", move |text: String| -> String {
             poc_editor_core::format_stats(&poc_editor_core::editor_stats(&text))
         });
@@ -422,7 +420,8 @@ impl SchemeHost {
                     return Err(format!("fs: root not allowed: {root}"));
                 }
                 let limit = if limit <= 0 { 50 } else { limit as usize };
-                poc_fs_core::list_files(&root, limit)
+                let files = poc_fs_core::list_files(&root, limit)?;
+                serde_json::to_string(&files).map_err(|e| format!("fs: encode: {e}"))
             },
         );
 
@@ -435,12 +434,13 @@ impl SchemeHost {
                 if reg.completion_sources.contains_key(&key) {
                     return format!("ERR: completion source already registered: {key}");
                 }
+                let owner_clone = owner.clone();
                 reg.completion_sources.insert(
                     key.clone(),
                     registry::CompletionSourceMeta {
                         key,
-                        owner,
-                        name,
+                        owner: owner_clone,
+                        name: name.clone(),
                         trigger,
                         function,
                     },
