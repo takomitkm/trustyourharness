@@ -169,36 +169,47 @@
 | S2 | Scheme 化 3 个最轻插件：`word-count` / `slash-commands` / `file-completion` + 2 个 B 类 crate（editor-core/fs-core） | ✅ 完成 | CI run 48482748498：host 14 tests、demo 28/28；main `9a7f058` |
 | S3 | Scheme 化 `attachment-tools` / `deja-search` + 2 个 B 类 crate（attachment-core/deja-core） | ✅ 完成 | CI run 48483924997：host 16 tests、demo 32/32；main `a2acc49` |
 | S4 | 新增适配层 `scheme-composer-adapter`：把 Scheme 注册镜像到 `composer-plugin-api`（Commands/Slots/CompletionSources/PromptContext） | ✅ 完成（POC 层） | CI run 48489547139：adapter test 通过；main `27151b8`。适配层编译到 wasm32 通过 |
-| **S5** | app-web 切换 Scheme 插件 + **删除 5 个 A 类 Rust 插件 crate** | ❌ **受阻，已回滚** | 见下方 §7.1 |
+| **S5** | app-web 切换 Scheme 插件 + **删除 5 个 A 类 Rust 插件 crate** | ✅ 完成 | 见 §7.1；CI 48555241527（composer，133 E2E 全过）/ 48555253832（POC）；main `5a19e4d` |
 | **S6** | §13.4 跨语言对拍：Scheme 插件输出对齐 Rust 契约（word-count / slash-commands / file-completion） | ✅ 完成 | CI 48518144823；host 19 tests、demo 32/32；main `273de20`
 
-### 7.1 S5 受阻的真实原因（不是代码风格，是运行时）
+### 7.1 S5 完成：wasm 阻塞根因与修复（12-10）
 
-按用户「Rust 版删，就由 Scheme 实现」的拍板，S5 曾做完接线并删除 5 个 Rust 插件 crate
-（分支 `feat/scheme-wire-appweb-s5`，备份 tag `backup/rust-plugins-before-s5`），
-但 GitHub Actions 实测：
+**根因不在 Steel，在本仓 host：`now_ms()` 调用 `SystemTime::now()`。**
+wasm32-unknown-unknown 的 std 没有时钟，该调用会 panic（"time not implemented on this
+platform"）；panic 在 wasm 里直接 abort 实例，JS 侧只表现为后续事件全失联（E2E 超时、
+抓不到 pageerror）。
 
-- POC CI（run 48491306106）三 job 全绿；
-- composer CI（run 48491311707 / 48492054195）**两次在 taino E2E 第 4 步 `waitForOutbox` 超时**；
-- 同 commit 在主线 run 48492578315 全绿 ⇒ 不是 flaky，是接线回归；
-- 加日志后（run 48494338264）浏览器只打印 `s5: scheme init begin`，**永远等不到 `s5: scheme init done`**
-  ⇒ **Steel Engine 在 wasm32 运行时初始化/装载插件时挂住**（编译期
-  `cargo check --target wasm32-unknown-unknown` 通过，但运行时不成立）。
+定位过程（逐步骤打点，branch `diag/steel-wasm-init`）：
 
-结论：**当前不能删 Rust 插件**。删了等于让 app-web 的候选/命令/附件/字数/deja 能力全部消失
-（E2E 已实证）。因此 S5 已回滚（commit `6cd6c2d`）：
+| 观测 | 结论 |
+|---|---|
+| `Engine::new begin → done`（0.44s） | Steel 初始化正常 |
+| `eval begin → done`（2ms） | Scheme 求值正常 |
+| `load file-completion begin` 后无 done | 卡在 `load_plugin`，不是 eval |
+| 与直接 eval 的唯一差异 = 结尾 `reg.audit.push(at_ms: now_ms())` | 命中 `SystemTime::now()` |
+| 改成 wasm 下 `now_ms()=0` 后，init 全步骤通过、taino E2E 过到 5b | 根因确认 |
 
-- app-web 与 5 个 Rust 插件 crate 恢复到 main 原状；
-- composer CI run 48495102576 全绿（基线恢复）；
-- POC 侧的 5 个 Scheme 插件、B 类能力 crate、adapter 全部保留（S1–S4 成果不丢）。
+**修复**（main `a6caf47`）：`now_ms()` 在 `cfg(target_arch="wasm32")` 下返回 0；
+native 保持真实毫秒。审计时间戳不是行为判据。
 
-**解除阻塞的条件**（任一）：
-1. 找到/修复 Steel 在 wasm32 上 init 挂住的根因（可能需上游 issue 或换 runtime 的 wasm 路径），
-   并在 composer E2E 七套全绿后，再删 Rust 插件；或
-2. 用户明确接受 app-web 暂时失去这些插件能力；或
-3. 另选 wasm 友好的 Scheme runtime（WASM 路线需单独立项）。
+修复后又抓出 3 个真实行为缺口（都已对齐 Rust 契约）：
 
-每步都按仓库纪律：先 GitHub Actions（Ubuntu）跑，再校机，本机只做静态检查。
+1. **命令 payload 形状**：Composer 传 JSON 对象（`{"text": ...}`），Scheme 插件须按字段取
+   （新增 `core:json-field`）；adapter 统一传 JSON。
+2. **候选源顺序**：`completion_sources` 是 BTreeMap，按 key 排序会打乱插件装载顺序
+   （@ 菜单第 3 项从 `meeting-2026-11-14.md` 变成 `数据.csv`）。新增注册序号 `seq`，
+   adapter 按 seq 恢复顺序。
+3. **/help 契约**：Rust Help 返回 `{action: show-help, commands: [id 字符串]}`；
+   `core:list-commands` 是元数据对象数组，新增 `core:list-command-ids` 供 /help 使用。
+
+**最终验收**：
+
+- composer CI run `48555241527` ✅ — 133 项 E2E 全过（taino 基线 18 / 候选菜单 14 /
+  附件 12 / island 24 / IDB 6 / 不可靠网络 12 / 插件面 9）；
+- POC CI run `48555253832` ✅ — host 19 tests、adapter 1、demo 32/32；
+- 5 个 Rust 插件 crate（slash-commands / file-completion / word-count / attachment-tools /
+  deja-search）已从 main 删除，由 Scheme 实现；原实现保留在 `archive/rust-v1`（`1791ea6`）
+  与 tag `backup/rust-plugins-before-s5`。
 
 ### 7.2 S6：跨语言对拍结果（13.4）
 

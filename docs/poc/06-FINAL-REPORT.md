@@ -78,8 +78,9 @@
 - **§13.4 跨语言对拍**（CI 48518144823）：host 19 tests 含 3 个 `parity_*`，钉死 word-count / slash-commands / file-completion 的 Scheme 输出与 Rust 契约逐字一致（见 `docs/poc/07` §7.2）。
 - **S1–S4 CI**（12-10）：48480248381 / 48482748498 / 48483924997 / 48489547139；
   最终 48495749319（三 job 全绿，host 16 tests、adapter 1、demo 32/32）。
-- **S5 受阻**：app-web 接 Scheme 后 wasm 运行时 Steel init 挂住（composer E2E 两次超时），
-  已回滚，Rust 插件保留；详见 `docs/poc/07` §7.1。
+- **S5 完成**（main `5a19e4d`）：wasm 阻塞根因是本仓 `now_ms()` 的 `SystemTime::now()`
+  （wasm32 无时钟会 panic）；修复后 app-web 全面切 Scheme 插件，5 个 Rust 插件 crate 已删除。
+  composer CI 48555241527 的 133 项 E2E 全过；详见 `docs/poc/07` §7.1。
 - **性能初测**（CI）：init p50=2.17s / p95=3.11s；call p50=3.53µs；render p50=3.72µs；
   hook p50=4.57µs；advice p50=9.48µs；plugin load+unload p50=7.03ms；RSS delta=0（5000 calls）。
 - **故障注入**：缺依赖/未授权 capability/坏候选/无限循环/Scheme 错误/卸载后调用 → 全部拒绝或隔离。
