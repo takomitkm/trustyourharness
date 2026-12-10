@@ -30,6 +30,16 @@ thread_local! {
     pub(crate) static HOST: RefCell<Option<ManuallyDrop<SchemeHost>>> = const { RefCell::new(None) };
 }
 
+/// reflection_json 中 BTreeMap 序列化为 object、Vec 序列化为 array；
+/// 适配层对两者都接受，避免形状差异导致静默丢弃注册。
+fn entries<'a>(value: &'a Value) -> Vec<&'a Value> {
+    match value {
+        Value::Array(list) => list.iter().collect(),
+        Value::Object(map) => map.values().collect(),
+        _ => vec![],
+    }
+}
+
 #[derive(Debug)]
 pub enum AdapterError {
     Host(String),
@@ -134,8 +144,8 @@ impl SchemeComposerAdapter {
         // 命令：Scheme 函数名以 'static 存在（POC 生命周期=进程级）。
         let commands = ctx.get::<Commands>().expect("just provided");
         let mut plugin_ids: Vec<String> = vec![];
-        if let Some(list) = doc.get("commands").and_then(|v| v.as_array()) {
-            for entry in list {
+        if let Some(value) = doc.get("commands") {
+            for entry in entries(value) {
                 let name = entry["name"].as_str().unwrap_or("");
                 let function = entry["function"].as_str().unwrap_or("");
                 let owner = entry["owner"].as_str().unwrap_or("").to_string();
@@ -184,8 +194,8 @@ impl SchemeComposerAdapter {
         }
 
         let sources = ctx.get::<CompletionSources>().expect("just provided");
-        if let Some(list) = doc.get("completion_sources").and_then(|v| v.as_array()) {
-            for entry in list {
+        if let Some(value) = doc.get("completion_sources") {
+            for entry in entries(value) {
                 let key = entry["key"].as_str().unwrap_or("");
                 let trigger = entry["trigger"].as_str().unwrap_or("");
                 let function = entry["function"].as_str().unwrap_or("");
