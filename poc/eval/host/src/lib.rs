@@ -1382,17 +1382,30 @@ provides = ["plugin:tool-fn"]
     #[test]
     fn s2_fs_list_respects_allowed_root() {
         let mut host = SchemeHost::new();
+        // 自建临时根（不依赖 CI 上 /tmp 存在与否）。
+        let root = std::env::temp_dir().join(format!("poc-host-fs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+        let root_s = root.to_string_lossy().to_string();
+
         // 没配白名单根 → 拒绝（不静默列盘）。
         assert!(host
-            .call_string("core:fs-list", vec!["/tmp".into(), "10".into()])
+            .call_string("core:fs-list", vec![root_s.clone(), "10".into()])
             .is_err());
 
-        host.set_config("fs.allowed_root", "/tmp");
-        let ok = host.call_string("core:fs-list", vec!["/tmp".into(), "10".into()]);
-        assert!(ok.is_ok(), "fs-list should work with allowed root");
+        host.set_config("fs.allowed_root", &root_s);
+        let ok = host.call_string("core:fs-list", vec![root_s.clone(), "10".into()]);
+        assert!(ok.is_ok(), "fs-list should work with allowed root: {ok:?}");
+        assert!(ok.unwrap().contains("a.txt"));
         assert!(host
-            .call_string("core:fs-list", vec!["/etc".into(), "10".into()])
+            .call_string(
+                "core:fs-list",
+                vec!["/definitely/not/allowed".into(), "10".into()]
+            )
             .is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
