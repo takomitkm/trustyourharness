@@ -68,11 +68,13 @@ impl CommandHandler for SchemeCommand {
         HOST.with(|cell| {
             let mut borrow = cell.borrow_mut();
             let host = borrow.as_mut().ok_or("no scheme host installed")?;
+            // JSON 字符串解包成原始文本（Composer 命令面用 JSON 传值；Scheme 插件期望纯文本）。
+            let arg = match payload {
+                Value::String(s) => s.clone(),
+                other => serde_json::to_string(other).map_err(|e| e.to_string())?,
+            };
             let out = host
-                .call_string(
-                    self.function,
-                    vec![serde_json::to_string(payload).map_err(|e| e.to_string())?],
-                )
+                .call_string(self.function, vec![arg])
                 .map_err(|e| e.to_string())?;
             Ok(serde_json::from_str::<Value>(&out).unwrap_or(Value::String(out)))
         })
