@@ -1391,17 +1391,23 @@ provides = ["plugin:tool-fn"]
 
         // 没配白名单根 → 拒绝（不静默列盘）。
         assert!(host
-            .call_string("core:fs-list", vec![root_s.clone(), "10".into()])
+            .call::<String>(
+                "core:fs-list",
+                vec![sval(root_s.clone()), SteelVal::IntV(10)]
+            )
             .is_err());
 
         host.set_config("fs.allowed_root", &root_s);
-        let ok = host.call_string("core:fs-list", vec![root_s.clone(), "10".into()]);
+        let ok: Result<String, _> = host.call(
+            "core:fs-list",
+            vec![sval(root_s.clone()), SteelVal::IntV(10)],
+        );
         assert!(ok.is_ok(), "fs-list should work with allowed root: {ok:?}");
         assert!(ok.unwrap().contains("a.txt"));
         assert!(host
-            .call_string(
+            .call::<String>(
                 "core:fs-list",
-                vec!["/definitely/not/allowed".into(), "10".into()]
+                vec![sval("/definitely/not/allowed".into()), SteelVal::IntV(10)]
             )
             .is_err());
 
