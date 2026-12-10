@@ -335,13 +335,10 @@ pub fn run_demo() -> Result<(), String> {
     let cleared = host
         .run_command("slash.clear", vec!["".into()])
         .map_err(|e| format!("slash.clear: {e}"))?;
-    let draft_after = host
-        .call_string("core:config", vec!["draft:slash-commands".into()])
-        .map_err(|e| format!("draft after: {e}"))?;
     check(
-        "S2 Scheme slash.clear 真清草稿（core:clear-draft）",
-        set == "ok" && cleared == "ok" && draft_after.is_empty(),
-        format!("set={set} cleared={cleared} draft_after={draft_after:?}"),
+        "S2 Scheme slash.clear 行为保真（Rust 契约：返回 clear-draft 动作）",
+        set == "ok" && cleared == "{\"action\":\"clear-draft\"}",
+        format!("set={set} cleared={cleared}"),
     );
 
     let slash_candidates = host
