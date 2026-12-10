@@ -56,8 +56,9 @@ mod tests {
         let slash = sources.for_trigger(TriggerKind::Slash);
         assert_eq!(slash.len(), 1);
         let candidates = (slash[0].fetch)("/");
-        assert_eq!(candidates.len(), 3);
-        assert_eq!(candidates[0].label, "/clear");
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].label, "/help 帮助");
+        assert_eq!(candidates[1].label, "/clear 清理上下文");
 
         let prompt = ctx.get::<PromptContext>().unwrap();
         assert!(prompt.contexts().is_empty());

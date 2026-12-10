@@ -345,16 +345,11 @@ pub fn run_demo() -> Result<(), String> {
     );
 
     let slash_candidates = host
-        .call_completion_source("slash-commands/slash", "/", "/")
+        .call_completion_source("slash-commands/slash-commands", "/", "/")
         .map_err(|e| format!("slash candidates: {e}"))?;
     check(
-        "S2 Scheme slash 候选源（/ 触发）",
-        slash_candidates
-            == vec![
-                "/clear".to_string(),
-                "/help".to_string(),
-                "/wordcount".to_string(),
-            ],
+        "S2 Scheme slash 候选源（/ 触发，与 Rust 契约一致）",
+        slash_candidates == vec!["/help 帮助".to_string(), "/clear 清理上下文".to_string()],
         format!("{slash_candidates:?}"),
     );
 
@@ -362,7 +357,7 @@ pub fn run_demo() -> Result<(), String> {
     check(
         "S2 三个 Scheme 插件的候选源已注册",
         sources.len() == 2
-            && sources.contains(&"slash-commands/slash".to_string())
+            && sources.contains(&"slash-commands/slash-commands".to_string())
             && sources.contains(&"file-completion/files".to_string()),
         format!("{sources:?}"),
     );
