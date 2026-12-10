@@ -68,7 +68,7 @@ mod tests {
             s.chars,
             "hello brave new world\nsecond line".chars().count()
         );
-        assert_eq!(s.chars_no_spaces, 26);
+        assert_eq!(s.chars_no_spaces, 28);
     }
 
     #[test]
