@@ -968,7 +968,8 @@ fn app() -> Element {
         // S5：插件层改由 Scheme 实现——SchemeHost 装载 5 个 Scheme 插件，
         // 经 adapter 镜像进 Composer 标准服务面（app-web 消费面不变）。
         #[cfg(target_arch = "wasm32")]
-        let plugin_context = {
+        let plugin_context: std::rc::Rc<composer_plugin_api::Context> = use_hook(|| {
+            std::rc::Rc::new({
             use scheme_composer_adapter::SchemeComposerAdapter;
             let mut host = scheme_host::SchemeHost::new();
             host.load_plugin(
@@ -987,10 +988,11 @@ fn app() -> Element {
                 include_str!("../../../../poc/eval/plugins/word-count/manifest.toml"),
                 include_str!("../../../../poc/eval/plugins/word-count/main.scm"),
             ).expect("load scheme word-count");
-            SchemeComposerAdapter::new().sync(host).expect("scheme adapter sync")
-        };
+                SchemeComposerAdapter::new().sync(host).expect("scheme adapter sync")
+            })
+        });
         #[cfg(not(target_arch = "wasm32"))]
-        let plugin_context = composer_plugin_api::Context::new();
+        let plugin_context: std::rc::Rc<composer_plugin_api::Context> = std::rc::Rc::new(composer_plugin_api::Context::new());
         let plugin_commands = plugin_context.get::<composer_plugin_api::Commands>().expect("commands");
         let plugin_sources = plugin_context
             .get::<composer_plugin_api::CompletionSources>()
