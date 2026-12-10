@@ -107,6 +107,9 @@ jobs:
       - name: Deja capability tests
         working-directory: poc/eval
         run: cargo test -p poc-deja-core
+      - name: Composer adapter tests
+        working-directory: poc/eval
+        run: cargo test -p scheme-composer-adapter
       - name: Scheme Host unit tests
         working-directory: poc/eval
         run: cargo test -p scheme-host

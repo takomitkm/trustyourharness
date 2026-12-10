@@ -1,0 +1,10 @@
+[package]
+name = "scheme-composer-adapter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+scheme-host = { path = "../host" }
+composer-plugin-api = { path = "../../../components/chat-composer/crates/composer-plugin-api" }
+serde_json = "1"
