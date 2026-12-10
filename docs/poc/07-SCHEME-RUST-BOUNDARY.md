@@ -1,0 +1,197 @@
+# 07 · Scheme ↔ Rust 边界表（现状 vs 计划）
+
+- **日期**：2026-12-10
+- **分支**：`main`（基线 `e55cad6`；本文件为文档，不改任何既有模块）
+- **补的是什么**：POC-01–18 已完成，但"谁在 Scheme、谁在 Rust"此前只有原则
+  （[ADR 0002](../adr/0002-rust-scheme-ffi.md)）和三行概括（[06 §A](./06-FINAL-REPORT.md)），
+  **缺一张逐项到文件/函数的对照表**。本文件补上这张表，并落一条用户拍板的架构方针。
+- **配套决策**：[ADR 0003 — Scheme-first 插件层](../adr/0003-scheme-first-plugin-layer.md)
+
+## 0. 诚实面（先说清现状，避免误判）
+
+| 事实 | 证据 |
+|---|---|
+| **既有生产代码一行都没转 Scheme** | `git diff --name-only 1791ea6..main -- components/chat-composer` → **0 个文件** |
+| 全仓 Scheme 代码只有 **24 行** | `wc -l poc/eval/plugins/*/main.scm` → 10 + 14 |
+| POC 的 Rust 代码 **1635 行** | host 905 + markdown-core 182 + poc-demo 367 + runtime-eval 181 |
+| Scheme 能触达的 Rust 面 = **12 个 `core:*` 绑定** | `rg -o 'register_fn\(\s*"core:[a-z-]+"' -U poc/eval/host/src/lib.rs \| rg -o 'core:[a-z-]+' \| wc -l` → **12** |
+
+> 更正一处此前口头说法：核心绑定是 **12 个**（不是 14 个），逐个见 §2.2。
+
+## 1. 判定规则（三类归属）
+
+| 类别 | 判据 | 落地形态 |
+|---|---|---|
+| **A · Scheme** | 行为、编排、策略、命令与视图贡献、插件实现 | `.scm` 插件（manifest + 源码） |
+| **B · Rust CORE** | 领域不变量、状态机、持久化、纯算法内核、真实能力实现；**Scheme 不得复制其实现** | 既有 crate，或新增独立 crate（只细分不合并） |
+| **C · Rust HOST** | 加载器、注册表、绑定面、进程/线程模型、Scheme 运行时宿主 | host / plugin-api crate |
+
+判定优先级：**B > A**（能不新增 Rust 就不新增）；只有 A 无法安全表达时才升 B，且必须写明理由并记 ADR。
+
+## 2. 现状逐项归属（POC 已落地的代码）
+
+### 2.1 文件级
+
+| 文件 | 类别 | 关键符号 |
+|---|---|---|
+| `poc/eval/host/src/lib.rs` | **C** | `SchemeHost::{new, eval, call, call_string, eval_with_timeout, register_fn}`；`install_core_bindings`；`load_plugin / disable_plugin / enable_plugin / unload_plugin / plugin_state`；`run_command / run_hook / call_advised / remove_advice / enable_mode / disable_mode`；`define_tracked_function / propose_change / activate_change / rollback_change`；`reflection_json / list_functions / list_plugins / audit_json` |
+| `poc/eval/host/src/registry.rs` | **C** | `Registry`；`PluginState`（Discovered→Validated→Loaded→Initialized→Active→Deactivating→Disabled→Unloaded）；`FunctionMeta / CommandMeta / HookHandler / AdviceEntry / ModeMeta / PluginMeta / AuditEntry / Candidate` |
+| `poc/eval/markdown-core/src/lib.rs` | **B** | `render_markdown`（真实渲染，非 mock；仓库原本无 renderer，故新增独立 crate） |
+| `poc/eval/plugins/message-formatting/main.scm` | **A** | `plugin:format-message`、`plugin:format-hook`；`core:register-function/command/hook` |
+| `poc/eval/plugins/message-processing/main.scm` | **A** | `plugin:process-message`、`plugin:advice-format`、`plugin:mode-on/off`；`core:register-advice`、`core:define-mode` |
+| `poc/eval/plugins/*/manifest.toml` | **A**（元数据） | `id / version / entry / dependencies / capabilities / provides` |
+| `poc/eval/poc-demo/src/*` | 测试 | 17 项断言 + benchmark |
+| `poc/eval/runtime-eval/**` | 评估 | Steel / Guile 真实 embedding 探针（非产品代码） |
+| `components/chat-composer/**`（16 crate + 6 plugin + 3 host） | **B/C** | 本轮 **0 变更**，仍是纯 Rust；目标归属见 §5 |
+
+### 2.2 Scheme ↔ Rust 的唯一通道：12 个 `core:*` 绑定
+
+| 绑定 | 方向 | 落到 Rust 的什么 |
+|---|---|---|
+| `core:render-markdown` | Scheme→Rust | `poc_markdown_core::render_markdown`（B 类真实能力） |
+| `core:format-bytes` | Scheme→Rust | **既有生产 crate** `composer_intake::format_bytes` |
+| `core:register-function` | Scheme→Rust | `Registry.functions` |
+| `core:register-command` | Scheme→Rust | `Registry.commands`（owner/描述/**函数名字符串**，调用时按名在同 Engine 解析） |
+| `core:register-hook` | Scheme→Rust | `Registry.hooks` |
+| `core:register-advice` | Scheme→Rust | `Registry.advices` |
+| `core:define-mode` | Scheme→Rust | `Registry.modes` |
+| `core:list-functions` | Scheme←Rust | 反射查询 |
+| `core:list-commands` | Scheme←Rust | 反射查询 |
+| `core:list-hooks` | Scheme←Rust | 反射查询 |
+| `core:list-modes` | Scheme←Rust | 反射查询 |
+| `core:list-plugins` | Scheme←Rust | 反射查询 |
+
+**不变式**：注册表元数据归 Rust（`Arc<Mutex<Registry>>`），Scheme 只能**声明**不能改结构；
+能力白名单 `ALLOWED_CAPABILITIES` 只有 `core:render-markdown`（未授权 capability 直接拒绝加载）。
+
+## 3. 用户拍板的方针（12-10）
+
+> **参考 DSH 架构：DSH 做成插件的东西，本仓一律做成 Scheme 插件，不做 Rust 插件。**
+
+- **适用范围**：DSH 里以**插件包**形态发布的功能（注册 tool / command / 事件 / prompt 上下文 / 配置）。
+- **不适用**：DSH 宿主核心（cordis 运行时、`client-ui-*`、`api-gateway`、模型路由、工具载体）
+  —— 这些在本仓对应 **C 类 Rust HOST**，不进 Scheme。
+- **迁移方式**：**新增 Scheme 插件并行存在**，现有 Rust 插件**不删不改**；
+  是否退休 Rust 版本由用户单独拍板（遵"只细分不合并"与"删除需确认"）。
+- **落地形态**：完整定义见 [ADR 0003](../adr/0003-scheme-first-plugin-layer.md)。
+
+## 4. DSH 插件清单与逐个判定（实测）
+
+来源（本机 2026-12-10 实测）：
+
+- `~/.dsh/profiles/desktop/node_modules/dsh-*` → 11 个已装插件包；
+- `~/.dsh/profiles/desktop/cordis.patch.yml` → 上游插件引用；
+- 每个包的 `package.json` 的 `dsh` 字段 + entry 源码里的注册调用计数
+  （一次性取证脚本，本机未入库：`S:\apps\llm\agentwork\.tmp\dsh_plugin_manifests.py`）。
+
+| DSH 插件（实测版本） | 它注册什么 | 判定 | 本仓计划落点 |
+|---|---|---|---|
+| `dsh-deja` v0.24.2 | 12 tool + 1 command + 8 事件 + 4 prompt 上下文 | **A** | Scheme 插件 `deja-search`（对应现有 `plugins/deja-search`）+ B 类能力 `core:deja-search` |
+| `dsh-chat-import` v0.26.6 | 导入 25+ agent 会话；systemPrompt + inject | **A** | Scheme 插件 `session-import` + B 类能力 `core:session-io` |
+| `dsh-context` v0.82.1 | 上下文洞察/仪表盘/命令；1 tool + 2 prompt | **A** | Scheme 插件 `context-inspect` |
+| `dsh-knowledge` v0.5.3 | 知识库（bases/docs/chunking/embeddings） | **A**（embedding 调用属 B） | Scheme 插件 `knowledge-base` + B 类能力 `core:embedding` |
+| `dsh-session-find` v1.4.1 | 会话内全文查找 | **A** | Scheme 插件 `session-find` + B 类能力 `core:session-search` |
+| `dsh-notify-desktop` v0.2.5 | 28 个事件订阅 → 桌面通知 | **A**（系统调用属 B） | Scheme 插件 `notify-desktop` + B 类能力 `core:notify` |
+| `dsh-pdf-mineru` v0.2.3 | 4 tool + 34 事件 | **A** | Scheme 插件 `pdf-read` + B 类能力 `core:http` / `core:pdf-parse` |
+| `dsh-vision-router` v3.1.4 | 视觉链路路由 | **A** | Scheme 插件 `vision-router` + B 类能力 `core:vision-route` |
+| `dsh-zotero` v1.0.0 | 文献检索与阅读 | **A** | Scheme 插件 `zotero` + B 类能力 `core:http` |
+| `dsh-full-access-switch` v2.0.0 | 会话权限预设一键切换 | **A**（状态变更属 B） | Scheme 插件 `access-switch` + B 类能力 `core:permission-preset` |
+| `dsh-ops` v0.5.5 | 原生文件/PTC 工具（子进程与工具载体） | **B/C** | **不做 Scheme**：对应宿主工具服务，留 Rust |
+| `memsearch`（@zilliz）/ `dsh-context` / 上游 `@deepseek-ai/dsh-*`（`client-ui-settings`、`client-ui-chat`、`client-locale`、`experimental-inspector`、`permission-presets`、`llm-pi-ai`、`web-search-deepseek`、`tool-subagent`、`web`、`mcp-client`、`tool-pwsh`、`bosskey`） | UI 面板 / 模型路由 / 工具载体 / 调试器 | **C** | **不迁移为 Scheme**：宿主与 UI 层留 Rust |
+
+**读法**：DSH 的"插件" ≈ 本仓的"Scheme 插件"；DSH 的"宿主核心" ≈ 本仓的"Rust CORE/HOST"。
+一条 DSH 插件常常同时需要 A（编排）与 B（真实能力）——**B 部分由 Rust 提供，A 部分由 Scheme 表达**。
+
+## 5. 本仓目标归属（现状 → 计划）
+
+### 5.1 16 个 Rust crate
+
+| crate | 现状 | 计划类别 | 计划落点 | 理由 |
+|---|---|---|---|---|
+| `composer-core` | B | **B** | 保留 | 领域不变量与 ID 类型；Scheme 不得复制 |
+| `composer-runtime` | B | **B** | 保留 | 事件/效果引擎 + Persist 闸门 |
+| `composer-host` | C | **C** | 保留 | 宿主适配（typed dispatch、PersistOutcome） |
+| `composer-bridge-protocol` | C | **C** | 保留 | DTO 零 core 公开字段；不暴露给 Scheme |
+| `composer-bridge-wasm` | C | **C** | 保留 | WASM Host 边界 |
+| `composer-session-format` | B | **B** | 保留 | 零 core 依赖是硬约束 |
+| `composer-session-store` | B | **B** | 保留 | 写前验证/原子写/迁移 |
+| `composer-snapshot` | B | **B** | 保留 | 有序文档与附件身份校验 |
+| `composer-keynav` | B | **B** | 保留 | Enter/IME 仲裁（纯函数） |
+| `composer-completion` | B | **B** | 保留 | 候选状态机（代次/高亮/写回） |
+| `composer-intake` | B | **B** | 保留 | 文件准入策略；`core:format-bytes` 已实证可被 Scheme 调用 |
+| `composer-reorder` | B | **B** | 保留 | 附件重排纯数学 |
+| `composer-composition` | C | **C** | 保留 | Profile/Bundle/Patch 装载 |
+| `composer-plugin-api` | C | **C** | 保留 | **Scheme 插件的宿主服务面**：Context/Scope/Fiber/Commands/Slots/CompletionSources/PromptContext/EventBus；Scheme 经 `core:*` 绑定访问 |
+| `composer-wasm` | C | **C** | 保留 | WASM 载体（另一条路线，不与 Scheme 合并） |
+| `composer-taino-adapter` | C | **C** | 保留 | 编辑器 ↔ domain 映射 |
+
+### 5.2 6 个 Rust 插件（方针的直接对象）
+
+| 现有 Rust 插件 | 它注册什么 | 计划 | 计划 Scheme 插件 | 需要的 B 类能力（Rust 提供） |
+|---|---|---|---|---|
+| `plugins/slash-commands` | `slash.clear` 命令 + 斜杠候选源 | **A** | `slash-commands.scm` | `core:editor-*`（清草稿/读输入） |
+| `plugins/file-completion` | 项目文件候选源 | **A** | `file-completion.scm` | `core:fs-list` |
+| `plugins/word-count` | `wordcount.current` 命令 + 状态栏视图 | **A** | `word-count.scm` | `core:editor-stats` |
+| `plugins/attachment-tools` | 4 条 attachment 命令 + 4 个视图贡献 | **A** | `attachment-tools.scm` | `core:attachment-*`（alt-text/send-as-file/前后移） |
+| `plugins/deja-search` | `deja.version` / `deja.search` 命令 | **A** | `deja-search.scm` | `core:deja-search`（调 deja CLI） |
+| `plugins/wasm-demo-guest` | WASM guest 示例 | **C** | 不做 Scheme | 载体路线独立（ADR: WASM 单独立项） |
+
+**并存纪律**：Scheme 版本是**新增**，Rust 版本**保留不动**；两者不得同时注册同一 id
+（需要 Rust 侧加"同 id 冲突"拒绝，或走显式优先级——属实施细节，实施时另记 ADR）。
+
+### 5.3 3 个宿主
+
+`app-web` / `app-react` / `lexical-island` → **C**，保留 Rust；Scheme 只经 Host/Runtime 接入。
+
+## 6. Scheme Host 需要补的 DSH 对等服务面（实施前置）
+
+把 DSH 的 6 类服务面翻译成 Scheme，Host 侧还缺的绑定：
+
+| DSH 服务面（实测） | composer-plugin-api 对应 | Scheme Host 现状 | 计划新增绑定 |
+|---|---|---|---|
+| `ctx.tools.register(defineTool)` | **无对应**（Commands 是用户命令，不是模型可见工具） | 无 | `core:register-tool` + **B 类新服务**：模型可见工具注册面 |
+| `ctx.commands.register` | `Commands` | `core:register-command`（owner/描述/函数名，按名解析） | **已基本覆盖**；若要 DSH 式 handler 体，再加 `core:bind-command` |
+| `ctx.on(event)` | `EventBus.subscribe` | `core:register-hook`（固定 hook 名） | `core:on-event` + 反注册令牌 |
+| `ctx.systemPrompt.context` | `PromptContext` | 无 | `core:add-prompt-context` |
+| `ctx.inject([...])` / `requires` | `FiberSpec.requires` | manifest `dependencies`（装载期硬依赖） | `core:has-capability?`（**运行期降级判定**） |
+| `config`（patch 注入） | `Scope.config` | manifest 字段 | `core:config` |
+
+另外必须继承 DSH 插件的一条纪律：**缺服务降级不崩**（`typeof ctx.inject !== "function"` → 直接 return），
+对应 Scheme 侧的 `core:has-capability?` + 异常隔离。
+
+## 7. 迁移顺序（计划，未执行）
+
+| 步 | 内容 | 验收 |
+|---|---|---|
+| S1 | Host 补 §6 的 6 个绑定 + B 类「模型可见工具」服务（新增独立 crate，不动既有 crate） | `cargo test -p scheme-host` 绿；CI Ubuntu |
+| S2 | Scheme 化 3 个最轻插件：`word-count` / `slash-commands` / `file-completion` | 每个插件有 Scheme 单测 + demo 增项；与 Rust 版并存不冲突 |
+| S3 | Scheme 化 `attachment-tools` / `deja-search` | 同上 + 真实能力接线 |
+| S4 | Scheme Host 挂到 Composer 运行链（`composer-host` 侧新增适配层，不合并既有 crate） | E2E：Scheme 插件在 app-web 生效 |
+| S5 | Rust 插件是否退休 | **用户拍板**，本文件不预设 |
+
+每步都按仓库纪律：先 GitHub Actions（Ubuntu）跑，再校机，本机只做静态检查。
+
+## 8. 明确不做 / 未决
+
+- **不做**不可信插件沙箱（Steel `InterruptHandler` 是执行中断，不是沙箱）。
+- **不做**把 Rust CORE 的实现搬到 Scheme（只允许 A 类行为下沉）。
+- **不删**任何现有 Rust 插件 / crate（删除需用户拍板）。
+- **不合并**既有 crate 边界；新能力一律新增独立 crate。
+- WASM 路线单独立项，不与 Scheme 路线合并。
+- 未决：Scheme 插件与 Rust 插件并存期的同 id 冲突策略（见 §5.2）。
+
+## 9. 复算命令
+
+```bash
+cd S:/apps/llm/agentwork/betterharness
+# 1) 生产代码零变更
+git diff --name-only 1791ea6..main -- components/chat-composer | wc -l        # -> 0
+# 2) core:* 绑定数
+rg -o 'register_fn\(\s*"core:[a-z-]+"' -U poc/eval/host/src/lib.rs | rg -o 'core:[a-z-]+' | wc -l   # -> 12
+# 3) Scheme 代码行数
+wc -l poc/eval/plugins/*/main.scm                                               # -> 10 / 14
+# 4) DSH 插件清单（本机实测）
+"C:/Users/takomi/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe" -I \
+  S:/apps/llm/agentwork/.tmp/dsh_plugin_manifests.py \
+  "C:/Users/takomi/.dsh/profiles/desktop/node_modules"
+```

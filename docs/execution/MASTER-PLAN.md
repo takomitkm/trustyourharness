@@ -2,7 +2,7 @@
 
 - **唯一执行任务总表**；详细证据在 `docs/poc/` 与 `agent-runs/`。
 - **分支**：Phase 0–7 在 `rewrite/scheme`；12-07 用户确认后 fast-forward 转主线
-  （`main=aa3329d`，`rewrite/scheme` 保留为历史工作分支）
+  （`main`），随后 `rewrite/scheme` 本地+远端已删除
 
 | 阶段 | 内容 | 状态 | 证据 |
 |---|---|---|---|
@@ -14,6 +14,7 @@
 | Phase 5 | Emacs-like Object System | ✅ 完成（Function/Command/Hook/Advice/Mode/Reflection） | `poc/eval/host`；POC-06/09–13 PASS |
 | Phase 6 | Self-modification | ✅ 完成（Candidate/Validate/Activate/Rollback/Audit） | POC-15/16 PASS |
 | Phase 7 | POC Evaluation | ✅ 完成（17/17 checks + bench + 故障注入 + 边界审计） | `docs/poc/05`、`06`；run 47706188152 `phase2` |
+| Phase 8 | Scheme ↔ Rust 边界表 + 插件层方针 | ✅ 完成（逐项归属表 + DSH 插件逐个判定 + 迁移顺序） | `docs/poc/07`；ADR 0003 |
 
 ## 当前判定
 
@@ -28,3 +29,6 @@ Production migration: 未开始；先解决文档 06 §E 的隔离/对比/接入
 2. 不可信插件隔离方案选型（进程/WASM/受限 Engine）。
 3. 与 Composer 运行链的 adapter 设计（不合并既有 crate）。
 4. WASM 路线单独立项评估。
+5. **按 ADR 0003 把 DSH 插件形态逐个做成 Scheme 插件**（顺序见 `docs/poc/07` §7：
+   S1 Host 补 6 个 DSH 对等绑定 + 模型可见工具服务 → S2 `word-count`/`slash-commands`/`file-completion`
+   → S3 `attachment-tools`/`deja-search` → S4 接入 Composer 运行链 → S5 Rust 插件是否退休**待用户拍板**）。

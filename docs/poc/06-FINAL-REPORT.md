@@ -105,6 +105,9 @@ git diff --name-status 1791ea6..HEAD                             -> 全部 A
 
 - POC-01–18 最小闭环可运行、可重复、有 CI 证据。
 - Steel 选型 ADR、Phase 0 审计、Phase 1 评估、04/05/06 文档。
+- **12-10 追加**：`docs/poc/07-SCHEME-RUST-BOUNDARY.md`（Scheme ↔ Rust 逐项归属表 +
+  DSH 插件逐个判定）与 [ADR 0003](../adr/0003-scheme-first-plugin-layer.md)
+  （插件层一律 Scheme 的方针）。均为文档，未改任何既有模块。
 
 ### 未完成 / 未验证
 
@@ -113,7 +116,8 @@ git diff --name-status 1791ea6..HEAD                             -> 全部 A
 - 不可信插件安全隔离（Steel `InterruptHandler` 不等于沙箱）；
 - 多 advice 链、异步 Hook、并发插件、注册表持久化；
 - WASM 路线（任务书要求单独立项）；
-- 与 `components/chat-composer` 的 Runtime/Host/UI 接入（本 POC 是独立 workspace）。
+- 与 `components/chat-composer` 的 Runtime/Host/UI 接入（本 POC 是独立 workspace）；
+- **既有 6 个 Rust 插件 crate 的 Scheme 化**（方针见 ADR 0003，顺序见 `docs/poc/07` §7 S1–S5）——**未开始**。
 
 ### 进入正式迁移前必须解决
 
