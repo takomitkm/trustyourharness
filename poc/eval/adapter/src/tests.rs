@@ -42,7 +42,7 @@ mod tests {
         let result = commands
             .handler("wordcount.current")
             .unwrap()
-            .invoke(&Value::String("one two".into()))
+            .invoke(&serde_json::json!({ "text": "one two" }))
             .unwrap();
         assert_eq!(result["words"], 2);
         assert_eq!(result["chars"], 7);
