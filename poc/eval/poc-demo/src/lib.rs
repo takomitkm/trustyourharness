@@ -293,6 +293,85 @@ pub fn run_demo() -> Result<(), String> {
         format!("tools={tools_after:?} events={events_after:?} prompt={prompt_after}"),
     );
 
+    // ——————————————————————————————————————————————————————————
+    // S2：3 个最轻插件的 Scheme 版（word-count / slash-commands / file-completion）
+    // ——————————————————————————————————————————————————————————
+    host.load_plugin(
+        include_str!("../../plugins/word-count/manifest.toml"),
+        include_str!("../../plugins/word-count/main.scm"),
+    )
+    .map_err(|e| format!("load word-count: {e}"))?;
+    host.load_plugin(
+        include_str!("../../plugins/slash-commands/manifest.toml"),
+        include_str!("../../plugins/slash-commands/main.scm"),
+    )
+    .map_err(|e| format!("load slash-commands: {e}"))?;
+    host.load_plugin(
+        include_str!("../../plugins/file-completion/manifest.toml"),
+        include_str!("../../plugins/file-completion/main.scm"),
+    )
+    .map_err(|e| format!("load file-completion: {e}"))?;
+
+    let wc = host
+        .run_command("wordcount.current", vec!["one two".into()])
+        .map_err(|e| format!("wordcount: {e}"))?;
+    check(
+        "S2 Scheme word-count 命令（Rust CORE 统一口径）",
+        wc == "2 words · 7 chars · 1 lines",
+        wc.clone(),
+    );
+
+    let set = host
+        .call_string(
+            "core:set-draft",
+            vec!["slash-commands".into(), "draft".into()],
+        )
+        .map_err(|e| format!("set draft: {e}"))?;
+    let cleared = host
+        .run_command("slash.clear", vec!["".into()])
+        .map_err(|e| format!("slash.clear: {e}"))?;
+    let draft_after = host
+        .call_string("core:config", vec!["draft:slash-commands".into()])
+        .map_err(|e| format!("draft after: {e}"))?;
+    check(
+        "S2 Scheme slash.clear 真清草稿（core:clear-draft）",
+        set == "ok" && cleared == "ok" && draft_after.is_empty(),
+        format!("set={set} cleared={cleared} draft_after={draft_after:?}"),
+    );
+
+    let slash_candidates = host
+        .call_completion_source("slash-commands/slash", "/", "/")
+        .map_err(|e| format!("slash candidates: {e}"))?;
+    check(
+        "S2 Scheme slash 候选源（/ 触发）",
+        slash_candidates
+            == vec![
+                "/clear".to_string(),
+                "/help".to_string(),
+                "/wordcount".to_string(),
+            ],
+        format!("{slash_candidates:?}"),
+    );
+
+    let sources = host.list_completion_sources();
+    check(
+        "S2 三个 Scheme 插件的候选源已注册",
+        sources.len() == 2
+            && sources.contains(&"slash-commands/slash".to_string())
+            && sources.contains(&"file-completion/files".to_string()),
+        format!("{sources:?}"),
+    );
+
+    // 文件候选源：未配白名单根时降级为空（DSH 缺服务不崩纪律）。
+    let file_candidates = host
+        .call_completion_source("file-completion/files", "@", "x")
+        .map_err(|e| format!("file candidates: {e}"))?;
+    check(
+        "S2 Scheme file-completion 缺根时降级为空（不崩）",
+        file_candidates.is_empty(),
+        format!("{file_candidates:?}"),
+    );
+
     let failed = checks.iter().filter(|(_, ok, _)| !ok).count();
     for (name, ok, detail) in &checks {
         println!(

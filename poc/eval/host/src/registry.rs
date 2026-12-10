@@ -75,6 +75,16 @@ pub struct EventSubscription {
     pub function: String,
 }
 
+/// 补全候选源（DSH 的 completion source 对等面）：trigger 与 Scheme 函数。
+#[derive(Clone, Debug, Serialize)]
+pub struct CompletionSourceMeta {
+    pub key: String,
+    pub owner: String,
+    pub name: String,
+    pub trigger: String,
+    pub function: String,
+}
+
 /// 发送前的系统提示上下文贡献（DSH `ctx.systemPrompt.context` 对等面）。
 #[derive(Clone, Debug, Serialize)]
 pub struct PromptContextEntry {
@@ -132,4 +142,7 @@ pub struct Registry {
     pub capabilities: BTreeSet<String>,
     /// 宿主配置（`core:config` 读这张表；缺失键返回空串，不报错）。
     pub config: BTreeMap<String, String>,
+    // ——— S2：3 个最轻插件的能力面 ———
+    /// 补全候选源（owner/name → 元数据）。
+    pub completion_sources: BTreeMap<String, CompletionSourceMeta>,
 }

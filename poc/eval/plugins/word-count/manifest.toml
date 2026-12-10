@@ -1,0 +1,6 @@
+id = "word-count"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = []
+capabilities = []
+provides = ["plugin:word-count"]

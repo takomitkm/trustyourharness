@@ -1,0 +1,6 @@
+id = "slash-commands"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = []
+capabilities = []
+provides = ["plugin:slash-candidates", "plugin:slash-clear"]

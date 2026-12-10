@@ -371,6 +371,90 @@ impl SchemeHost {
             let reg = lock(&r);
             reg.config.get(&key).cloned().unwrap_or_default()
         });
+
+        // ——————————————————————————————————————————————————————————
+        // S2：3 个最轻插件需要的 B 类能力绑定
+        //   word-count / slash-commands / file-completion
+        // ——————————————————————————————————————————————————————————
+
+        let r = self.registry.clone();
+        self.register_fn("core:editor-stats", move |text: String| -> String {
+            let stats = poc_editor_core::editor_stats(&text);
+            serde_json::to_string(&stats).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:format-editor-stats", move |text: String| -> String {
+            poc_editor_core::format_stats(&poc_editor_core::editor_stats(&text))
+        });
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:set-draft",
+            move |owner: String, text: String| -> String {
+                let mut reg = lock(&r);
+                reg.config.insert(format!("draft:{owner}"), text);
+                "ok".to_string()
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn("core:clear-draft", move |owner: String| -> String {
+            let mut reg = lock(&r);
+            match reg.config.remove(&format!("draft:{owner}")) {
+                Some(_) => "ok".to_string(),
+                None => format!("ERR: no draft for {owner}"),
+            }
+        });
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:fs-list",
+            move |root: String, limit: i64| -> Result<String, String> {
+                let reg = lock(&r);
+                // POC 只开放宿主登记的目录根，防止插件任意探盘（与 capability 白名单同纪律）。
+                let allowed = reg
+                    .config
+                    .get("fs.allowed_root")
+                    .cloned()
+                    .ok_or_else(|| "fs: no allowed root configured".to_string())?;
+                if root != allowed {
+                    return Err(format!("fs: root not allowed: {root}"));
+                }
+                let limit = if limit <= 0 { 50 } else { limit as usize };
+                poc_fs_core::list_files(&root, limit)
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-completion-source",
+            move |owner: String, name: String, trigger: String, function: String| -> String {
+                let mut reg = lock(&r);
+                let key = format!("{owner}/{name}");
+                if reg.completion_sources.contains_key(&key) {
+                    return format!("ERR: completion source already registered: {key}");
+                }
+                reg.completion_sources.insert(
+                    key.clone(),
+                    registry::CompletionSourceMeta {
+                        key,
+                        owner,
+                        name,
+                        trigger,
+                        function,
+                    },
+                );
+                format!("ok:{name}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-completion-sources", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.completion_sources.values().collect::<Vec<_>>())
+                .unwrap_or_default()
+        });
     }
 
     /// 运行时求值；返回最后一个值（无值返回 void）。
@@ -771,6 +855,40 @@ impl SchemeHost {
         lock(&self.registry).tools.keys().cloned().collect()
     }
 
+    /// 调用一个补全候选源（返回 JSON 字符串数组）。
+    pub fn call_completion_source(
+        &mut self,
+        name: &str,
+        trigger: &str,
+        prefix: &str,
+    ) -> Result<Vec<String>, HostError> {
+        let function = {
+            let reg = lock(&self.registry);
+            let source = reg
+                .completion_sources
+                .get(name)
+                .ok_or_else(|| HostError(format!("unknown completion source: {name}")))?;
+            if source.trigger != trigger {
+                return Err(HostError(format!(
+                    "completion source {name} trigger mismatch: {} != {trigger}",
+                    source.trigger
+                )));
+            }
+            source.function.clone()
+        };
+        let result = self.call_string(&function, vec![prefix.to_string()])?;
+        serde_json::from_str(&result)
+            .map_err(|e| HostError(format!("completion source {name} result: {e}")))
+    }
+
+    pub fn list_completion_sources(&self) -> Vec<String> {
+        lock(&self.registry)
+            .completion_sources
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// 发布一个事件：逐个调用订阅者的 Scheme 函数；单个订阅者出错不打断其余。
     pub fn publish_event(&mut self, event: &str, payload: &str) -> Vec<String> {
         let handlers = {
@@ -835,6 +953,7 @@ impl SchemeHost {
             "prompt_contexts": reg.prompt_contexts,
             "capabilities": reg.capabilities,
             "config": reg.config,
+            "completion_sources": reg.completion_sources,
         }))
         .map_err(|e| HostError(format!("reflection: {e}")))
     }
@@ -998,6 +1117,8 @@ fn cleanup_plugin(reg: &mut Registry, id: &str) {
     }
     reg.events.retain(|_, subs| !subs.is_empty());
     reg.prompt_contexts.retain(|entry| entry.owner != id);
+    reg.completion_sources
+        .retain(|_, source| source.owner != id);
 }
 
 impl Default for SchemeHost {
@@ -1226,5 +1347,73 @@ provides = ["plugin:tool-fn"]
         assert!(host.list_tools().is_empty());
         assert!(host.publish_event("s1.event", "p").is_empty());
         assert_eq!(host.prompt_context_json().unwrap(), "[]");
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // S2：3 个最轻插件的 B 类能力
+    // ——————————————————————————————————————————————————————————
+
+    #[test]
+    fn s2_editor_stats_and_draft_lifecycle() {
+        let mut host = SchemeHost::new();
+        let out = host
+            .call_string("core:format-editor-stats", vec!["one two".into()])
+            .unwrap();
+        assert_eq!(out, "2 words · 7 chars · 1 lines");
+
+        host.call_string("core:set-draft", vec!["t".into(), "hello".into()])
+            .unwrap();
+        let draft = host
+            .call_string("core:config", vec!["draft:t".into()])
+            .unwrap();
+        assert_eq!(draft, "hello");
+
+        let cleared = host
+            .call_string("core:clear-draft", vec!["t".into()])
+            .unwrap();
+        assert_eq!(cleared, "ok");
+        assert_eq!(
+            host.call_string("core:config", vec!["draft:t".into()])
+                .unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn s2_fs_list_respects_allowed_root() {
+        let mut host = SchemeHost::new();
+        // 没配白名单根 → 拒绝（不静默列盘）。
+        assert!(host
+            .call_string("core:fs-list", vec!["/tmp".into(), "10".into()])
+            .is_err());
+
+        host.set_config("fs.allowed_root", "/tmp");
+        let ok = host.call_string("core:fs-list", vec!["/tmp".into(), "10".into()]);
+        assert!(ok.is_ok(), "fs-list should work with allowed root");
+        assert!(host
+            .call_string("core:fs-list", vec!["/etc".into(), "10".into()])
+            .is_err());
+    }
+
+    #[test]
+    fn s2_completion_source_register_and_call() {
+        let mut host = SchemeHost::new();
+        host.eval(
+            r#"
+(define (plugin:candidates prefix) "[\"a\",\"b\"]")
+(core:register-completion-source "p" "files" "@" "plugin:candidates")
+"#,
+        )
+        .unwrap();
+        assert_eq!(host.list_completion_sources(), vec!["p/files".to_string()]);
+        assert_eq!(
+            host.call_completion_source("p/files", "@", "x").unwrap(),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        assert!(host.call_completion_source("p/files", "/", "x").is_err());
+        assert!(host
+            .reflection_json()
+            .unwrap()
+            .contains("completion_sources"));
     }
 }
