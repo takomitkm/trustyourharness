@@ -170,6 +170,7 @@
 | S3 | Scheme 化 `attachment-tools` / `deja-search` + 2 个 B 类 crate（attachment-core/deja-core） | ✅ 完成 | CI run 48483924997：host 16 tests、demo 32/32；main `a2acc49` |
 | S4 | 新增适配层 `scheme-composer-adapter`：把 Scheme 注册镜像到 `composer-plugin-api`（Commands/Slots/CompletionSources/PromptContext） | ✅ 完成（POC 层） | CI run 48489547139：adapter test 通过；main `27151b8`。适配层编译到 wasm32 通过 |
 | **S5** | app-web 切换 Scheme 插件 + **删除 5 个 A 类 Rust 插件 crate** | ❌ **受阻，已回滚** | 见下方 §7.1 |
+| **S6** | §13.4 跨语言对拍：Scheme 插件输出对齐 Rust 契约（word-count / slash-commands / file-completion） | ✅ 完成 | CI 48518144823；host 19 tests、demo 32/32；main `273de20`
 
 ### 7.1 S5 受阻的真实原因（不是代码风格，是运行时）
 
@@ -198,6 +199,20 @@
 3. 另选 wasm 友好的 Scheme runtime（WASM 路线需单独立项）。
 
 每步都按仓库纪律：先 GitHub Actions（Ubuntu）跑，再校机，本机只做静态检查。
+
+### 7.2 S6：跨语言对拍结果（13.4）
+
+对拍把 Scheme 版插件输出**钉死到 Rust 插件契约**，不是序列化成功就完：
+
+| 插件 | 对拍项 | Scheme 对齐后行为（= Rust 契约） |
+|---|---|---|
+| `word-count` | `wordcount.current` | `{chars, words}`（两字段，非 Scheme 版最初 4 字段）；空串 → `{chars:0,words:0}` |
+| `slash-commands` | `slash.clear` | `{"action":"clear-draft"}`（交宿主执行，非直接清草稿） |
+| `slash-commands` | `slash.help` | `{"action":"show-help","commands":[宿主命令表]}` |
+| `slash-commands` | 候选源 | `/` 触发 → `["/help 帮助","/clear 清理上下文"]`（label 同 Rust）；空 query 恒返回两项（同 Rust `contains("")` 语义） |
+| `file-completion` | 候选源 | `@` 触发；未配白名单根时降级空集（不崩），与 Rust 在真实宿主列文件的触发面一致 |
+
+测试位置：`poc/eval/host/src/lib.rs` 的 `parity_*_matches_rust_contract`（3 个）。
 
 ## 9. 复算命令
 

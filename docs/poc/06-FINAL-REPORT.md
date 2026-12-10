@@ -75,6 +75,7 @@
 - **转主线后复验**：[run 47737114852](https://github.com/takomitkm/trustyourharness/actions/runs/47737114852)
   在 `main` @ `aa3329d` 上手动 dispatch，`eval`/`eval-guile-2204`/`phase2` 三 job 全 success。
 - **端到端**：demo 32/32 checks passed（详见 `05-POC-RESULTS.md` §2）；adapter 1 test 通过。
+- **§13.4 跨语言对拍**（CI 48518144823）：host 19 tests 含 3 个 `parity_*`，钉死 word-count / slash-commands / file-completion 的 Scheme 输出与 Rust 契约逐字一致（见 `docs/poc/07` §7.2）。
 - **S1–S4 CI**（12-10）：48480248381 / 48482748498 / 48483924997 / 48489547139；
   最终 48495749319（三 job 全绿，host 16 tests、adapter 1、demo 32/32）。
 - **S5 受阻**：app-web 接 Scheme 后 wasm 运行时 Steel init 挂住（composer E2E 两次超时），

@@ -16,6 +16,7 @@
 | Phase 7 | POC Evaluation | ✅ 完成（17/17 checks + bench + 故障注入 + 边界审计） | `docs/poc/05`、`06`；run 47706188152 `phase2` |
 | Phase 8 | Scheme ↔ Rust 边界表 + 插件层方针 | ✅ 完成（逐项归属表 + DSH 插件逐个判定 + 迁移顺序） | `docs/poc/07`；ADR 0003 |
 | Phase 9 | S1–S4 Scheme 插件迁移（POC 侧） | ✅ 完成（8 Scheme 插件 / 6 B 类能力 crate / adapter；host 16 tests、demo 32/32；adapter 1 test） | CI 48480248381 / 48482748498 / 48483924997 / 48489547139 / 48495749319 |
+| Phase 11 | §13.4 跨语言对拍（Scheme 插件 vs Rust 插件行为保真） | ✅ 完成（word-count/slash-commands/file-completion 三插件同输入同结果；3 对拍测试 + demo 断言对齐） | CI 48518144823；host 19 tests、adapter 1、demo 32/32；main `273de20` |
 | Phase 10 | S5 app-web 切换 + 删 Rust 插件 | ❌ 受阻并回滚（Steel 在 wasm32 运行时挂住，E2E 实证） | `docs/poc/07` §7.1；composer CI 48494338264 失败 / 48495102576 恢复绿 |
 
 ## 当前判定
