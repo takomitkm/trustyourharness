@@ -95,6 +95,12 @@ jobs:
       - name: Markdown capability tests
         working-directory: poc/eval
         run: cargo test -p poc-markdown-core
+      - name: Editor capability tests
+        working-directory: poc/eval
+        run: cargo test -p poc-editor-core
+      - name: FS capability tests
+        working-directory: poc/eval
+        run: cargo test -p poc-fs-core
       - name: Scheme Host unit tests
         working-directory: poc/eval
         run: cargo test -p scheme-host
