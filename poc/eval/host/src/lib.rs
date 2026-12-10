@@ -1569,7 +1569,7 @@ provides = ["plugin:tool-fn"]
 
     #[test]
     fn s3_deja_probe_is_honest() {
-        let host = SchemeHost::new();
+        let mut host = SchemeHost::new();
         // 只断言一致性：探测说有 → 真能 resolve；没有也不伪装有。
         let available = host.deja_available();
         let probe: String = host.call("core:deja-resolve", Vec::new()).unwrap();
