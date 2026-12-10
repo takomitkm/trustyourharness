@@ -15,6 +15,8 @@
 | Phase 6 | Self-modification | ✅ 完成（Candidate/Validate/Activate/Rollback/Audit） | POC-15/16 PASS |
 | Phase 7 | POC Evaluation | ✅ 完成（17/17 checks + bench + 故障注入 + 边界审计） | `docs/poc/05`、`06`；run 47706188152 `phase2` |
 | Phase 8 | Scheme ↔ Rust 边界表 + 插件层方针 | ✅ 完成（逐项归属表 + DSH 插件逐个判定 + 迁移顺序） | `docs/poc/07`；ADR 0003 |
+| Phase 9 | S1–S4 Scheme 插件迁移（POC 侧） | ✅ 完成（8 Scheme 插件 / 6 B 类能力 crate / adapter；host 16 tests、demo 32/32；adapter 1 test） | CI 48480248381 / 48482748498 / 48483924997 / 48489547139 / 48495749319 |
+| Phase 10 | S5 app-web 切换 + 删 Rust 插件 | ❌ 受阻并回滚（Steel 在 wasm32 运行时挂住，E2E 实证） | `docs/poc/07` §7.1；composer CI 48494338264 失败 / 48495102576 恢复绿 |
 
 ## 当前判定
 
@@ -29,6 +31,6 @@ Production migration: 未开始；先解决文档 06 §E 的隔离/对比/接入
 2. 不可信插件隔离方案选型（进程/WASM/受限 Engine）。
 3. 与 Composer 运行链的 adapter 设计（不合并既有 crate）。
 4. WASM 路线单独立项评估。
-5. **按 ADR 0003 把 DSH 插件形态逐个做成 Scheme 插件**（顺序见 `docs/poc/07` §7：
-   S1 Host 补 6 个 DSH 对等绑定 + 模型可见工具服务 → S2 `word-count`/`slash-commands`/`file-completion`
-   → S3 `attachment-tools`/`deja-search` → S4 接入 Composer 运行链 → S5 Rust 插件是否退休**待用户拍板**）。
+5. **按 ADR 0003 完成 S5**（解除阻塞后）：先修复 Steel wasm32 运行时 init 挂住（或换 wasm 友好 runtime），
+   在 composer E2E 七套全绿后，再切 app-web 到 Scheme 插件并删除 5 个 Rust 插件 crate
+   （现状/证据见 `docs/poc/07` §7.1）。

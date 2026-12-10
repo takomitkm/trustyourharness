@@ -11,12 +11,12 @@
 
 | 事实 | 证据 |
 |---|---|
-| **既有生产代码一行都没转 Scheme** | `git diff --name-only 1791ea6..main -- components/chat-composer` → **0 个文件** |
-| 全仓 Scheme 代码只有 **24 行** | `wc -l poc/eval/plugins/*/main.scm` → 10 + 14 |
-| POC 的 Rust 代码 **1635 行** | host 905 + markdown-core 182 + poc-demo 367 + runtime-eval 181 |
-| Scheme 能触达的 Rust 面 = **12 个 `core:*` 绑定** | `rg -o 'register_fn\(\s*"core:[a-z-]+"' -U poc/eval/host/src/lib.rs \| rg -o 'core:[a-z-]+' \| wc -l` → **12** |
+| **既有生产代码仍一行都没转 Scheme**（S5 接线失败已回滚） | `git diff --name-only 1791ea6..main -- components/chat-composer` → **0 个文件** |
+| POC 侧 Scheme 插件现有 **8 个 / 161 行**（message-formatting、message-processing、message-tools + S2/S3 的 5 个） | `wc -l poc/eval/plugins/*/main.scm` → 8 文件合计 161 |
+| POC 侧 Rust：host + 6 个能力 crate + adapter + demo + runtime-eval | `find poc/eval -name '*.rs' -not -path '*/target/*' \| xargs wc -l` |
+| Scheme 能触达的 Rust 面 = **35 个 `core:*` 绑定**（S1 加 9、S2 加 7、S3 加 7） | `rg -o 'register_fn\(\s*"core:[a-z?-]+"' -U poc/eval/host/src/lib.rs \| rg -o 'core:[a-z?-]+' \| wc -l` → **35** |
 
-> 更正一处此前口头说法：核心绑定是 **12 个**（不是 14 个），逐个见 §2.2。
+> 更正此前口头说法：POC 初始绑定是 12 个（不是 14）；S1–S3 后已达 35 个，逐个见 §2.2。
 
 ## 1. 判定规则（三类归属）
 
@@ -161,37 +161,54 @@
 另外必须继承 DSH 插件的一条纪律：**缺服务降级不崩**（`typeof ctx.inject !== "function"` → 直接 return），
 对应 Scheme 侧的 `core:has-capability?` + 异常隔离。
 
-## 7. 迁移顺序（计划，未执行）
+## 7. 迁移顺序与真实状态（12-10）
 
-| 步 | 内容 | 验收 |
-|---|---|---|
-| **S1**（进行中） | Host 补 §6 的 DSH 对等绑定：模型可见工具面（`core:register-tool` + Rust `run_tool`）、`core:on-event`/`core:off-event`、`core:add-prompt-context`/`core:remove-prompt-context`/`core:list-prompt-context`、`core:has-capability?`、`core:config` | `cargo test -p scheme-host` 绿；CI Ubuntu（`phase2` job） |
-| S2 | Scheme 化 3 个最轻插件：`word-count` / `slash-commands` / `file-completion` | 每个插件有 Scheme 单测 + demo 增项；与 Rust 版并存不冲突 |
-| S3 | Scheme 化 `attachment-tools` / `deja-search` | 同上 + 真实能力接线 |
-| S4 | Scheme Host 挂到 Composer 运行链（`composer-host` 侧新增适配层，不合并既有 crate） | E2E：Scheme 插件在 app-web 生效 |
-| **S5** | **删除 A 类的 Rust 插件 crate**（`slash-commands` / `file-completion` / `word-count` / `attachment-tools` / `deja-search`），改由 Scheme 实现 | 删除前：对应 Scheme 版已接线且 CI 绿；删除动作需用户单独点头 |
+| 步 | 内容 | 状态 | 证据 |
+|---|---|---|---|
+| S1 | Host 补 DSH 对等服务面：模型可见工具/事件/prompt 上下文/能力探测/配置 | ✅ 完成 | CI run 48480248381：host 11 tests、demo 23/23；main `0e63ae5` |
+| S2 | Scheme 化 3 个最轻插件：`word-count` / `slash-commands` / `file-completion` + 2 个 B 类 crate（editor-core/fs-core） | ✅ 完成 | CI run 48482748498：host 14 tests、demo 28/28；main `9a7f058` |
+| S3 | Scheme 化 `attachment-tools` / `deja-search` + 2 个 B 类 crate（attachment-core/deja-core） | ✅ 完成 | CI run 48483924997：host 16 tests、demo 32/32；main `a2acc49` |
+| S4 | 新增适配层 `scheme-composer-adapter`：把 Scheme 注册镜像到 `composer-plugin-api`（Commands/Slots/CompletionSources/PromptContext） | ✅ 完成（POC 层） | CI run 48489547139：adapter test 通过；main `27151b8`。适配层编译到 wasm32 通过 |
+| **S5** | app-web 切换 Scheme 插件 + **删除 5 个 A 类 Rust 插件 crate** | ❌ **受阻，已回滚** | 见下方 §7.1 |
+
+### 7.1 S5 受阻的真实原因（不是代码风格，是运行时）
+
+按用户「Rust 版删，就由 Scheme 实现」的拍板，S5 曾做完接线并删除 5 个 Rust 插件 crate
+（分支 `feat/scheme-wire-appweb-s5`，备份 tag `backup/rust-plugins-before-s5`），
+但 GitHub Actions 实测：
+
+- POC CI（run 48491306106）三 job 全绿；
+- composer CI（run 48491311707 / 48492054195）**两次在 taino E2E 第 4 步 `waitForOutbox` 超时**；
+- 同 commit 在主线 run 48492578315 全绿 ⇒ 不是 flaky，是接线回归；
+- 加日志后（run 48494338264）浏览器只打印 `s5: scheme init begin`，**永远等不到 `s5: scheme init done`**
+  ⇒ **Steel Engine 在 wasm32 运行时初始化/装载插件时挂住**（编译期
+  `cargo check --target wasm32-unknown-unknown` 通过，但运行时不成立）。
+
+结论：**当前不能删 Rust 插件**。删了等于让 app-web 的候选/命令/附件/字数/deja 能力全部消失
+（E2E 已实证）。因此 S5 已回滚（commit `6cd6c2d`）：
+
+- app-web 与 5 个 Rust 插件 crate 恢复到 main 原状；
+- composer CI run 48495102576 全绿（基线恢复）；
+- POC 侧的 5 个 Scheme 插件、B 类能力 crate、adapter 全部保留（S1–S4 成果不丢）。
+
+**解除阻塞的条件**（任一）：
+1. 找到/修复 Steel 在 wasm32 上 init 挂住的根因（可能需上游 issue 或换 runtime 的 wasm 路径），
+   并在 composer E2E 七套全绿后，再删 Rust 插件；或
+2. 用户明确接受 app-web 暂时失去这些插件能力；或
+3. 另选 wasm 友好的 Scheme runtime（WASM 路线需单独立项）。
 
 每步都按仓库纪律：先 GitHub Actions（Ubuntu）跑，再校机，本机只做静态检查。
-
-## 8. 明确不做 / 未决
-
-- **不做**不可信插件沙箱（Steel `InterruptHandler` 是执行中断，不是沙箱）。
-- **不做**把 Rust CORE 的实现搬到 Scheme（只允许 A 类行为下沉）。
-- **不删**任何**非 A 类**的 crate（删除只针对 §5.2 表里标 A 的 5 个插件 crate，且需先接线验证 + 用户点头）。
-- **不合并**既有 crate 边界；新能力一律新增独立 crate。
-- WASM 路线单独立项，不与 Scheme 路线合并。
-- 未决：Scheme 插件与 Rust 插件并存期的同 id 冲突策略（见 §5.2）。
 
 ## 9. 复算命令
 
 ```bash
 cd S:/apps/llm/agentwork/betterharness
-# 1) 生产代码零变更
+# 1) POC 期间生产代码零变更（S5 接线失败已回滚）
 git diff --name-only 1791ea6..main -- components/chat-composer | wc -l        # -> 0
-# 2) core:* 绑定数
-rg -o 'register_fn\(\s*"core:[a-z-]+"' -U poc/eval/host/src/lib.rs | rg -o 'core:[a-z-]+' | wc -l   # -> 12
-# 3) Scheme 代码行数
-wc -l poc/eval/plugins/*/main.scm                                               # -> 10 / 14
+# 2) core:* 绑定数（含 S1/S2/S3 新增）
+rg -o 'register_fn\(\s*"core:[a-z?-]+"' -U poc/eval/host/src/lib.rs | rg -o 'core:[a-z?-]+' | wc -l   # -> 35
+# 3) Scheme 代码行数（7 个插件）
+wc -l poc/eval/plugins/*/main.scm                                               # -> 合计 161 行
 # 4) DSH 插件清单（本机实测）
 "C:/Users/takomi/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe" -I \
   S:/apps/llm/agentwork/.tmp/dsh_plugin_manifests.py \

@@ -74,7 +74,11 @@
   - `phase2` job ✅（Markdown tests、host tests、demo 17/17、benchmark）
 - **转主线后复验**：[run 47737114852](https://github.com/takomitkm/trustyourharness/actions/runs/47737114852)
   在 `main` @ `aa3329d` 上手动 dispatch，`eval`/`eval-guile-2204`/`phase2` 三 job 全 success。
-- **端到端**：17/17 checks passed（详见 `05-POC-RESULTS.md` §2）。
+- **端到端**：demo 32/32 checks passed（详见 `05-POC-RESULTS.md` §2）；adapter 1 test 通过。
+- **S1–S4 CI**（12-10）：48480248381 / 48482748498 / 48483924997 / 48489547139；
+  最终 48495749319（三 job 全绿，host 16 tests、adapter 1、demo 32/32）。
+- **S5 受阻**：app-web 接 Scheme 后 wasm 运行时 Steel init 挂住（composer E2E 两次超时），
+  已回滚，Rust 插件保留；详见 `docs/poc/07` §7.1。
 - **性能初测**（CI）：init p50=2.17s / p95=3.11s；call p50=3.53µs；render p50=3.72µs；
   hook p50=4.57µs；advice p50=9.48µs；plugin load+unload p50=7.03ms；RSS delta=0（5000 calls）。
 - **故障注入**：缺依赖/未授权 capability/坏候选/无限循环/Scheme 错误/卸载后调用 → 全部拒绝或隔离。
