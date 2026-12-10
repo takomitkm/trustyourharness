@@ -27,6 +27,10 @@ use composer_session_format::envelope::PersistedEnvelopeV1;
 use composer_session_store::{envelope_to_domain, migrate_and_verify};
 use composer_host::{ComposerHost, EffectExecutor, PersistOutcome};
 use composer_keynav::{decide_enter, EnterDecisionInput};
+use attachment_tools::AttachmentToolsPlugin;
+use file_completion::FileCompletionPlugin;
+use slash_commands::SlashCommandsPlugin;
+use word_count::WordCountPlugin;
 use composer_runtime::{Clock, Event, IdGen, RuntimeConfig};
 use dioxus::prelude::*;
 use futures_util::StreamExt;
@@ -965,39 +969,22 @@ fn app() -> Element {
         // 只有在**落盘确认成功**后才清空编辑器；失败则保留文本（失败可见）。
         let mut pending_clear: Option<(String, u64)> = None;
         let mut session = composer_completion::CompletionSession::new();
-        // S5：插件层改由 Scheme 实现——SchemeHost 装载 5 个 Scheme 插件，
-        // 经 adapter 镜像进 Composer 标准服务面（app-web 消费面不变）。
+        // E5a：Loader 装载原生插件——候选菜单/命令面从插件贡献读取（不再宿主硬编码）。
+        let mut plugin_loader = composer_plugin_api::Loader::new();
         #[cfg(target_arch = "wasm32")]
-        let plugin_context: std::rc::Rc<composer_plugin_api::Context> = use_hook(|| {
-            std::rc::Rc::new({
-            global_eval("console.log('s5: scheme init begin');");
-            use scheme_composer_adapter::SchemeComposerAdapter;
-            let mut host = scheme_host::SchemeHost::new();
-            host.load_plugin(
-                include_str!("../../../../poc/eval/plugins/slash-commands/manifest.toml"),
-                include_str!("../../../../poc/eval/plugins/slash-commands/main.scm"),
-            ).expect("load scheme slash-commands");
-            host.load_plugin(
-                include_str!("../../../../poc/eval/plugins/file-completion/manifest.toml"),
-                include_str!("../../../../poc/eval/plugins/file-completion/main.scm"),
-            ).expect("load scheme file-completion");
-            host.load_plugin(
-                include_str!("../../../../poc/eval/plugins/attachment-tools/manifest.toml"),
-                include_str!("../../../../poc/eval/plugins/attachment-tools/main.scm"),
-            ).expect("load scheme attachment-tools");
-            host.load_plugin(
-                include_str!("../../../../poc/eval/plugins/word-count/manifest.toml"),
-                include_str!("../../../../poc/eval/plugins/word-count/main.scm"),
-            ).expect("load scheme word-count");
-                let ctx = SchemeComposerAdapter::new().sync(host).expect("scheme adapter sync");
-                global_eval("console.log('s5: scheme init done');");
-                ctx
-            })
-        });
-        #[cfg(not(target_arch = "wasm32"))]
-        let plugin_context: std::rc::Rc<composer_plugin_api::Context> = std::rc::Rc::new(composer_plugin_api::Context::new());
-        let plugin_commands = plugin_context.get::<composer_plugin_api::Commands>().expect("commands");
-        let plugin_sources = plugin_context
+        {
+            composer_plugin_api::Mountable::mount(&SlashCommandsPlugin, &mut plugin_loader)
+                .expect("mount slash-commands");
+            composer_plugin_api::Mountable::mount(&file_completion::FileCompletionPlugin, &mut plugin_loader)
+                .expect("mount file-completion");
+            composer_plugin_api::Mountable::mount(&attachment_tools::AttachmentToolsPlugin, &mut plugin_loader)
+                .expect("mount attachment-tools");
+            composer_plugin_api::Mountable::mount(&WordCountPlugin, &mut plugin_loader)
+                .expect("mount word-count");
+        }
+        let plugin_commands = plugin_loader.context().get::<composer_plugin_api::Commands>().expect("commands");
+        let plugin_sources = plugin_loader
+            .context()
             .get::<composer_plugin_api::CompletionSources>()
             .expect("sources");
         let demo_provider = move |kind: composer_completion::TriggerKind, query: &str| {
