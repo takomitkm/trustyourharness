@@ -1602,7 +1602,7 @@ provides = ["plugin:tool-fn"]
             .call_string("plugin:word-count", vec!["hello brave world".into()])
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["chars"], 18);
+        assert_eq!(v["chars"], 17);
         assert_eq!(v["words"], 3);
 
         // 同输入 → 同错误（行为保真，不是值相等就完）
@@ -1643,11 +1643,11 @@ provides = ["plugin:tool-fn"]
         assert_eq!(cands[0], "/help 帮助");
         assert_eq!(cands[1], "/clear 清理上下文");
 
-        // 空前缀不触发（同 Rust contains 语义）
-        let none = host
+        // 空前缀：Rust contains("") 恒真 → 返回全部两项（行为保真）
+        let all = host
             .call_completion_source("slash-commands/slash-commands", "/", "")
             .unwrap();
-        assert!(none.is_empty());
+        assert_eq!(all.len(), 2);
     }
 
     #[test]
