@@ -125,6 +125,8 @@ git diff --name-status 1791ea6..HEAD                             -> 全部 A
 - 与 `components/chat-composer` 的 Runtime/Host/UI 接入（本 POC 是独立 workspace）；
 - **既有 6 个 Rust 插件 crate 的 Scheme 化**（方针见 ADR 0003，顺序见 `docs/poc/07` §7 S1–S5）——**未开始**。
 
+> 未完成事项的**唯一权威清单与续跑入口**：[docs/execution/NEXT.md](../execution/NEXT.md)（N1–N8）。
+
 ### 进入正式迁移前必须解决
 
 1. Runtime 版本锁定与升级策略（Steel 0.8.x / 1.0 前 API 变化）。

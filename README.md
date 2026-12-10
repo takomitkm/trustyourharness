@@ -9,6 +9,7 @@
 本仓库当前交付的是 **Composer 参考实现**——一套可验证、可恢复的聊天输入组件
 （Shared Rust Core + 平台适配层 + 插件组合引擎），不是完整产品。
 
+- **未完成事项与续跑入口（唯一权威）**：[docs/execution/NEXT.md](docs/execution/NEXT.md)
 - **当前状态页**（唯一权威：做到什么 / 怎么跑 / 已知限制）：
   [components/chat-composer/docs/current-status.md](components/chat-composer/docs/current-status.md)
 - **组件说明与目录**：[components/chat-composer/README.md](components/chat-composer/README.md)

@@ -26,7 +26,7 @@ POC: GO（最小闭环通过）
 Production migration: 未开始；先解决文档 06 §E 的隔离/对比/接入问题
 ```
 
-## 下一步（尚未排期）
+## 下一步（尚未排期；权威清单见 [NEXT.md](./NEXT.md)）
 
 1. Guile 已在 ubuntu-22.04 专用 job 复测 PASS；若考虑生产化，需评估系统依赖与 GPL 分发审计。
 2. 不可信插件隔离方案选型（进程/WASM/受限 Engine）。

@@ -11,12 +11,14 @@
 
 | 事实 | 证据 |
 |---|---|
-| **既有生产代码仍一行都没转 Scheme**（S5 接线失败已回滚） | `git diff --name-only 1791ea6..main -- components/chat-composer` → **0 个文件** |
-| POC 侧 Scheme 插件现有 **8 个 / 161 行**（message-formatting、message-processing、message-tools + S2/S3 的 5 个） | `wc -l poc/eval/plugins/*/main.scm` → 8 文件合计 161 |
-| POC 侧 Rust：host + 6 个能力 crate + adapter + demo + runtime-eval | `find poc/eval -name '*.rs' -not -path '*/target/*' \| xargs wc -l` |
-| Scheme 能触达的 Rust 面 = **35 个 `core:*` 绑定**（S1 加 9、S2 加 7、S3 加 7） | `rg -o 'register_fn\(\s*"core:[a-z?-]+"' -U poc/eval/host/src/lib.rs \| rg -o 'core:[a-z?-]+' \| wc -l` → **35** |
+| **S5 已把插件层切到 Scheme**：5 个 A 类 Rust 插件 crate 已从 main 删除 | `ls components/chat-composer/plugins` → 只剩 `wasm-demo-guest` |
+| app-web 通过 `scheme-host` + `scheme-composer-adapter` 装载 8 个 Scheme 插件中的 5 个（其余 3 个是 POC demo 插件） | `components/chat-composer/app-web/Cargo.toml` |
+| Scheme 插件 **8 个 / 213 行** | `wc -l poc/eval/plugins/*/main.scm` |
+| POC 侧 Rust：host（1739 行）+ 6 个能力 crate + adapter（261 行）+ demo + runtime-eval | `find poc/eval -name '*.rs' -not -path '*/target/*' \| xargs wc -l` |
+| Scheme 能触达的 Rust 面 = **40 个 `core:*` 绑定**（S1 加 9、S2 加 7、S3 加 7、S5 收尾加 5） | `rg -o 'register_fn\(\s*"core:[a-z?-]+"' -U poc/eval/host/src/lib.rs \| rg -o 'core:[a-z?-]+' \| wc -l` → **40** |
 
-> 更正此前口头说法：POC 初始绑定是 12 个（不是 14）；S1–S3 后已达 35 个，逐个见 §2.2。
+> 更正此前口头说法：POC 初始绑定是 12 个（不是 14）；S1–S5 后已达 40 个，逐个见 §2.2。
+> Rust 原实现保留在 `archive/rust-v1`（`1791ea6`）与 tag `backup/rust-plugins-before-s5`。
 
 ## 1. 判定规则（三类归属）
 
@@ -225,16 +227,20 @@ native 保持真实毫秒。审计时间戳不是行为判据。
 
 测试位置：`poc/eval/host/src/lib.rs` 的 `parity_*_matches_rust_contract`（3 个）。
 
+## 8. 未完成事项（权威清单）
+
+未完成项与续跑入口统一记录在 [`docs/execution/NEXT.md`](../execution/NEXT.md)（N1–N8，含每项入口文件、第一步动作、验收标准）。
+
 ## 9. 复算命令
 
 ```bash
 cd S:/apps/llm/agentwork/betterharness
-# 1) POC 期间生产代码零变更（S5 接线失败已回滚）
-git diff --name-only 1791ea6..main -- components/chat-composer | wc -l        # -> 0
-# 2) core:* 绑定数（含 S1/S2/S3 新增）
-rg -o 'register_fn\(\s*"core:[a-z?-]+"' -U poc/eval/host/src/lib.rs | rg -o 'core:[a-z?-]+' | wc -l   # -> 35
-# 3) Scheme 代码行数（7 个插件）
-wc -l poc/eval/plugins/*/main.scm                                               # -> 合计 161 行
+# 1) 插件层已切 Scheme：plugins/ 只剩 wasm-demo-guest
+ls components/chat-composer/plugins
+# 2) core:* 绑定数（含 S1/S2/S3/S5 新增）
+rg -o 'register_fn\(\s*"core:[a-z?-]+"' -U poc/eval/host/src/lib.rs | rg -o 'core:[a-z?-]+' | wc -l   # -> 40
+# 3) Scheme 代码行数（8 个插件）
+wc -l poc/eval/plugins/*/main.scm
 # 4) DSH 插件清单（本机实测）
 "C:/Users/takomi/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe" -I \
   S:/apps/llm/agentwork/.tmp/dsh_plugin_manifests.py \
