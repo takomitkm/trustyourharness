@@ -55,6 +55,33 @@ pub struct ModeMeta {
     pub enabled: bool,
 }
 
+/// 模型可见工具（DSH `ctx.tools.register(defineTool)` 对等面）：名字 + 描述 +
+/// 参数 JSON Schema + 执行体所在的 Scheme 函数名。
+#[derive(Clone, Debug, Serialize)]
+pub struct ToolMeta {
+    pub name: String,
+    pub owner: String,
+    pub description: String,
+    pub parameters: String,
+    pub function: String,
+}
+
+/// 通用事件订阅（DSH `ctx.on(event)` 对等面）：token 可反注册。
+#[derive(Clone, Debug, Serialize)]
+pub struct EventSubscription {
+    pub token: u64,
+    pub owner: String,
+    pub event: String,
+    pub function: String,
+}
+
+/// 发送前的系统提示上下文贡献（DSH `ctx.systemPrompt.context` 对等面）。
+#[derive(Clone, Debug, Serialize)]
+pub struct PromptContextEntry {
+    pub owner: String,
+    pub value: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct PluginMeta {
     pub id: String,
@@ -94,4 +121,15 @@ pub struct Registry {
     pub function_sources: BTreeMap<String, String>,
     pub candidates: BTreeMap<String, Candidate>,
     pub audit: Vec<AuditEntry>,
+    // ——— S1：DSH 对等服务面 ———
+    pub tools: BTreeMap<String, ToolMeta>,
+    pub events: BTreeMap<String, Vec<EventSubscription>>,
+    /// token → (event, owner)：供 `core:off-event` 反注册。
+    pub event_tokens: BTreeMap<u64, (String, String)>,
+    pub next_event_token: u64,
+    pub prompt_contexts: Vec<PromptContextEntry>,
+    /// 宿主**已授予**的能力（`core:has-capability?` 查这张表）。
+    pub capabilities: BTreeSet<String>,
+    /// 宿主配置（`core:config` 读这张表；缺失键返回空串，不报错）。
+    pub config: BTreeMap<String, String>,
 }

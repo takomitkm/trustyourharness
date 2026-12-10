@@ -127,17 +127,19 @@
 
 ### 5.2 6 个 Rust 插件（方针的直接对象）
 
-| 现有 Rust 插件 | 它注册什么 | 计划 | 计划 Scheme 插件 | 需要的 B 类能力（Rust 提供） |
-|---|---|---|---|---|
-| `plugins/slash-commands` | `slash.clear` 命令 + 斜杠候选源 | **A** | `slash-commands.scm` | `core:editor-*`（清草稿/读输入） |
-| `plugins/file-completion` | 项目文件候选源 | **A** | `file-completion.scm` | `core:fs-list` |
-| `plugins/word-count` | `wordcount.current` 命令 + 状态栏视图 | **A** | `word-count.scm` | `core:editor-stats` |
-| `plugins/attachment-tools` | 4 条 attachment 命令 + 4 个视图贡献 | **A** | `attachment-tools.scm` | `core:attachment-*`（alt-text/send-as-file/前后移） |
-| `plugins/deja-search` | `deja.version` / `deja.search` 命令 | **A** | `deja-search.scm` | `core:deja-search`（调 deja CLI） |
-| `plugins/wasm-demo-guest` | WASM guest 示例 | **C** | 不做 Scheme | 载体路线独立（ADR: WASM 单独立项） |
+| 现有 Rust 插件 | 它注册什么 | 计划 | 计划 Scheme 插件 | 需要的 B 类能力（Rust 提供） | Rust 版处置 |
+|---|---|---|---|---|---|
+| `plugins/slash-commands` | `slash.clear` 命令 + 斜杠候选源 | **A** | `slash-commands.scm` | `core:editor-*`（清草稿/读输入） | **接线验证后删除** |
+| `plugins/file-completion` | 项目文件候选源 | **A** | `file-completion.scm` | `core:fs-list` | **接线验证后删除** |
+| `plugins/word-count` | `wordcount.current` 命令 + 状态栏视图 | **A** | `word-count.scm` | `core:editor-stats` | **接线验证后删除** |
+| `plugins/attachment-tools` | 4 条 attachment 命令 + 4 个视图贡献 | **A** | `attachment-tools.scm` | `core:attachment-*`（alt-text/send-as-file/前后移） | **接线验证后删除** |
+| `plugins/deja-search` | `deja.version` / `deja.search` 命令 | **A** | `deja-search.scm` | `core:deja-search`（调 deja CLI） | **接线验证后删除** |
+| `plugins/wasm-demo-guest` | WASM guest 示例 | **C** | 不做 Scheme | 载体路线独立（ADR: WASM 单独立项） | 保留 |
 
-**并存纪律**：Scheme 版本是**新增**，Rust 版本**保留不动**；两者不得同时注册同一 id
-（需要 Rust 侧加"同 id 冲突"拒绝，或走显式优先级——属实施细节，实施时另记 ADR）。
+**并存纪律**：Scheme 版本是**新增**，Rust 版本在**接线验证前**保留不动；
+两者不得同时注册同一 id（需要 Rust 侧加"同 id 冲突"拒绝，或走显式优先级——属实施细节，实施时另记 ADR）。
+**删除纪律**（用户 12-10 拍板）：A 类的 Rust 插件 crate **最终删除，由 Scheme 实现**；
+删除必须在「Scheme 版已接线 + CI 绿」之后，并且删除动作需对该批 crate 单独点头。
 
 ### 5.3 3 个宿主
 
@@ -163,11 +165,11 @@
 
 | 步 | 内容 | 验收 |
 |---|---|---|
-| S1 | Host 补 §6 的 6 个绑定 + B 类「模型可见工具」服务（新增独立 crate，不动既有 crate） | `cargo test -p scheme-host` 绿；CI Ubuntu |
+| **S1**（进行中） | Host 补 §6 的 DSH 对等绑定：模型可见工具面（`core:register-tool` + Rust `run_tool`）、`core:on-event`/`core:off-event`、`core:add-prompt-context`/`core:remove-prompt-context`/`core:list-prompt-context`、`core:has-capability?`、`core:config` | `cargo test -p scheme-host` 绿；CI Ubuntu（`phase2` job） |
 | S2 | Scheme 化 3 个最轻插件：`word-count` / `slash-commands` / `file-completion` | 每个插件有 Scheme 单测 + demo 增项；与 Rust 版并存不冲突 |
 | S3 | Scheme 化 `attachment-tools` / `deja-search` | 同上 + 真实能力接线 |
 | S4 | Scheme Host 挂到 Composer 运行链（`composer-host` 侧新增适配层，不合并既有 crate） | E2E：Scheme 插件在 app-web 生效 |
-| S5 | Rust 插件是否退休 | **用户拍板**，本文件不预设 |
+| **S5** | **删除 A 类的 Rust 插件 crate**（`slash-commands` / `file-completion` / `word-count` / `attachment-tools` / `deja-search`），改由 Scheme 实现 | 删除前：对应 Scheme 版已接线且 CI 绿；删除动作需用户单独点头 |
 
 每步都按仓库纪律：先 GitHub Actions（Ubuntu）跑，再校机，本机只做静态检查。
 
@@ -175,7 +177,7 @@
 
 - **不做**不可信插件沙箱（Steel `InterruptHandler` 是执行中断，不是沙箱）。
 - **不做**把 Rust CORE 的实现搬到 Scheme（只允许 A 类行为下沉）。
-- **不删**任何现有 Rust 插件 / crate（删除需用户拍板）。
+- **不删**任何**非 A 类**的 crate（删除只针对 §5.2 表里标 A 的 5 个插件 crate，且需先接线验证 + 用户点头）。
 - **不合并**既有 crate 边界；新能力一律新增独立 crate。
 - WASM 路线单独立项，不与 Scheme 路线合并。
 - 未决：Scheme 插件与 Rust 插件并存期的同 id 冲突策略（见 §5.2）。

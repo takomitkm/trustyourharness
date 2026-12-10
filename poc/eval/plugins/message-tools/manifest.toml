@@ -1,0 +1,6 @@
+id = "message-tools"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = []
+capabilities = []
+provides = ["plugin:tool-summarize", "plugin:on-compose", "plugin:capabilities-report"]

@@ -19,8 +19,13 @@
    - **Rust HOST**：加载器、注册表、绑定面、进程/线程模型。
 3. **一条 DSH 插件拆成 A+B**：编排部分（行为、策略、命令/视图贡献）用 Scheme；
    真实能力（网络、文件系统、embedding、通知、PDF 解析）以 `core:*` 绑定由 Rust 提供。
-4. **迁移方式 = 新增并行**：新增 Scheme 插件与现有 Rust 插件**并存**，Rust 插件**不删不改**；
-   是否退休 Rust 版本需用户单独拍板。
+4. **迁移方式 = 先并行落地、接线验证，再删 Rust 版**（用户 12-10 拍板："判为 A 要做插件的，
+   新增 Scheme 版并行，**Rust 版删，就由 Scheme 实现了**"）：
+   - 先新增 Scheme 插件与现有 Rust 插件**并存**，跑通同一能力（CI 绿）；
+   - 再把 Scheme 插件接入真实运行链（Composer Runtime/Host）；
+   - **最后删除对应 Rust 插件 crate**——删除顺序不可颠倒，否则产品会短暂丢失这些能力
+     （slash 命令 / 文件候选 / 字数 / 附件工具 / deja 搜索）。
+   - 删除动作本身需要用户对该批 crate 单独点头（与仓库"删除需确认"纪律一致）。
 5. **不合并既有 crate 边界**：新能力一律新增独立 crate 或新增 `core:*` 绑定；
    `composer-plugin-api` 保留为 Scheme 插件的**宿主服务面**
    （Context / Scope / Fiber / Commands / Slots / CompletionSources / PromptContext / EventBus）。
@@ -42,10 +47,12 @@
 ## 后果
 
 - **优点**：插件行为可热改、可自修改（Host 已有 candidate/validate/activate/rollback/audit），
-  跨宿主可移植性更好；Rust CORE 的不变量不被插件面稀释。
+  跨宿主可移植性更好；Rust CORE 的不变量不被插件面稀释；
+  插件层只剩一种语言后，插件生态不再有"两套写法"的心智负担。
 - **风险**：Scheme 插件无法直接触碰 Rust 内部结构，只能经 `core:*` 绑定——能力面不足时会逼出
   "要么加绑定、要么放弃该能力"的取舍；Steel 1.0 前 API 可能变化；
-  不可信插件仍**没有沙箱**（`InterruptHandler` 是执行中断）。
+  不可信插件仍**没有沙箱**（`InterruptHandler` 是执行中断）；
+  **删除 Rust 插件 crate 会一次性减少 Rust 侧的测试与类型检查覆盖**（Scheme 版需要补上等价测试）。
 - **代价**：Scheme 插件的性能与调试体验需重新验证（当前只有 POC 级别基准）。
 
 ## 复核条件

@@ -20,8 +20,8 @@ use steel::steel_vm::interrupt::InterruptHandler;
 use steel::steel_vm::register_fn::{RegisterFn, Wrapper};
 
 use registry::{
-    AdviceEntry, AuditEntry, Candidate, CommandMeta, FunctionMeta, HookHandler, ModeMeta,
-    PluginMeta, PluginState, Registry,
+    AdviceEntry, AuditEntry, Candidate, CommandMeta, EventSubscription, FunctionMeta, HookHandler,
+    ModeMeta, PluginMeta, PluginState, PromptContextEntry, Registry, ToolMeta,
 };
 
 #[derive(Debug)]
@@ -54,6 +54,11 @@ fn lock(registry: &Arc<Mutex<Registry>>) -> std::sync::MutexGuard<'_, Registry> 
 /// 允许插件声明的 Capability。POC 只开放核心能力，不允许自造。
 const ALLOWED_CAPABILITIES: &[&str] = &["core:render-markdown"];
 
+/// 宿主**真实提供**的能力（`core:has-capability?` 查这张表的初始内容）。
+/// 与 `ALLOWED_CAPABILITIES`（插件**可申请**的清单）是两件事：
+/// 前者=能力现在能用吗，后者=插件能申请什么。
+const GRANTED_CAPABILITIES: &[&str] = &["core:render-markdown", "core:format-bytes"];
+
 #[derive(Debug, Deserialize)]
 pub struct PluginManifest {
     pub id: String,
@@ -81,6 +86,12 @@ impl SchemeHost {
             engine: Engine::new(),
             registry,
         };
+        {
+            let mut reg = lock(&host.registry);
+            for cap in GRANTED_CAPABILITIES {
+                reg.capabilities.insert((*cap).to_string());
+            }
+        }
         host.install_core_bindings();
         host
     }
@@ -226,6 +237,139 @@ impl SchemeHost {
         self.register_fn("core:list-plugins", move || -> String {
             let reg = lock(&r);
             serde_json::to_string(&reg.plugins.values().collect::<Vec<_>>()).unwrap_or_default()
+        });
+
+        // ——————————————————————————————————————————————————————————
+        // S1：DSH 对等服务面
+        //   模型可见工具（ctx.tools.register）/ 通用事件（ctx.on）/
+        //   prompt 上下文（ctx.systemPrompt.context）/ 能力探测（ctx.inject）/
+        //   配置（config）
+        // ——————————————————————————————————————————————————————————
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-tool",
+            move |owner: String,
+                  name: String,
+                  description: String,
+                  parameters: String,
+                  function: String|
+                  -> String {
+                let mut reg = lock(&r);
+                if reg.tools.contains_key(&name) {
+                    return format!("ERR: tool already registered: {name}");
+                }
+                reg.tools.insert(
+                    name.clone(),
+                    ToolMeta {
+                        name: name.clone(),
+                        owner,
+                        description,
+                        parameters,
+                        function,
+                    },
+                );
+                format!("ok:{name}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-tools", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.tools.values().collect::<Vec<_>>()).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:on-event",
+            move |owner: String, event: String, function: String| -> String {
+                let mut reg = lock(&r);
+                reg.next_event_token += 1;
+                let token = reg.next_event_token;
+                let sub = EventSubscription {
+                    token,
+                    owner: owner.clone(),
+                    event: event.clone(),
+                    function,
+                };
+                reg.events.entry(event.clone()).or_default().push(sub);
+                reg.event_tokens.insert(token, (event, owner));
+                format!("tok:{token}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:off-event",
+            move |owner: String, token: String| -> String {
+                let mut reg = lock(&r);
+                let token_num: u64 = match token.trim_start_matches("tok:").parse() {
+                    Ok(v) => v,
+                    Err(_) => return format!("ERR: bad event token: {token}"),
+                };
+                let Some((event, ev_owner)) = reg.event_tokens.get(&token_num).cloned() else {
+                    return format!("ERR: unknown event token: {token_num}");
+                };
+                if ev_owner != owner {
+                    return format!("ERR: event token {token_num} belongs to {ev_owner}");
+                }
+                reg.event_tokens.remove(&token_num);
+                let mut empty = false;
+                if let Some(subs) = reg.events.get_mut(&event) {
+                    subs.retain(|s| s.token != token_num);
+                    empty = subs.is_empty();
+                }
+                if empty {
+                    reg.events.remove(&event);
+                }
+                format!("ok:{token_num}")
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:add-prompt-context",
+            move |owner: String, value: String| -> String {
+                let mut reg = lock(&r);
+                // 同一 owner 只保留一条（重复声明 = 覆盖，与 DSH 的 register 语义一致）。
+                reg.prompt_contexts.retain(|entry| entry.owner != owner);
+                reg.prompt_contexts
+                    .push(PromptContextEntry { owner, value });
+                "ok".to_string()
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:remove-prompt-context",
+            move |owner: String| -> String {
+                let mut reg = lock(&r);
+                let before = reg.prompt_contexts.len();
+                reg.prompt_contexts.retain(|entry| entry.owner != owner);
+                if before == reg.prompt_contexts.len() {
+                    format!("ERR: no prompt context for {owner}")
+                } else {
+                    "ok".to_string()
+                }
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn("core:list-prompt-context", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.prompt_contexts).unwrap_or_default()
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:has-capability?", move |name: String| -> bool {
+            let reg = lock(&r);
+            reg.capabilities.contains(&name)
+        });
+
+        let r = self.registry.clone();
+        self.register_fn("core:config", move |key: String| -> String {
+            let reg = lock(&r);
+            reg.config.get(&key).cloned().unwrap_or_default()
         });
     }
 
@@ -599,6 +743,80 @@ impl SchemeHost {
     }
 
     // ——————————————————————————————————————————————————————————
+    // S1：模型可见工具 / 通用事件 / prompt 上下文 / 能力与配置
+    // ——————————————————————————————————————————————————————————
+
+    /// 执行一个模型可见工具：把参数 JSON 交给注册时声明的 Scheme 函数，
+    /// 返回该函数的字符串结果。
+    pub fn run_tool(&mut self, name: &str, args_json: &str) -> Result<String, HostError> {
+        let function = {
+            let reg = lock(&self.registry);
+            reg.tools
+                .get(name)
+                .ok_or_else(|| HostError(format!("unknown tool: {name}")))?
+                .function
+                .clone()
+        };
+        self.call_string(&function, vec![args_json.to_string()])
+    }
+
+    /// 列出模型可见工具（供宿主把工具清单喂给模型）。
+    pub fn tool_catalog_json(&self) -> Result<String, HostError> {
+        let reg = lock(&self.registry);
+        serde_json::to_string(&reg.tools.values().collect::<Vec<_>>())
+            .map_err(|e| HostError(format!("tool catalog: {e}")))
+    }
+
+    pub fn list_tools(&self) -> Vec<String> {
+        lock(&self.registry).tools.keys().cloned().collect()
+    }
+
+    /// 发布一个事件：逐个调用订阅者的 Scheme 函数；单个订阅者出错不打断其余。
+    pub fn publish_event(&mut self, event: &str, payload: &str) -> Vec<String> {
+        let handlers = {
+            let reg = lock(&self.registry);
+            reg.events
+                .get(event)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.function)
+                .collect::<Vec<_>>()
+        };
+        let mut out = Vec::new();
+        for function in handlers {
+            match self.call_string(&function, vec![payload.to_string()]) {
+                Ok(value) => out.push(value),
+                Err(e) => out.push(format!("ERR:{e}")),
+            }
+        }
+        out
+    }
+
+    /// 发送前的系统提示上下文（聚合各插件贡献）。
+    pub fn prompt_context_json(&self) -> Result<String, HostError> {
+        let reg = lock(&self.registry);
+        serde_json::to_string(&reg.prompt_contexts)
+            .map_err(|e| HostError(format!("prompt context: {e}")))
+    }
+
+    /// 宿主授予一项能力（`core:has-capability?` 立刻可见）。
+    pub fn register_capability(&mut self, name: &str) {
+        let mut reg = lock(&self.registry);
+        reg.capabilities.insert(name.to_string());
+    }
+
+    pub fn has_capability(&self, name: &str) -> bool {
+        lock(&self.registry).capabilities.contains(name)
+    }
+
+    /// 写一项宿主配置（`core:config` 立刻可读；缺失键返回空串）。
+    pub fn set_config(&mut self, key: &str, value: &str) {
+        let mut reg = lock(&self.registry);
+        reg.config.insert(key.to_string(), value.to_string());
+    }
+
+    // ——————————————————————————————————————————————————————————
     // Reflection
     // ——————————————————————————————————————————————————————————
 
@@ -612,6 +830,11 @@ impl SchemeHost {
             "modes": reg.modes,
             "plugins": reg.plugins,
             "enabled_modes": reg.enabled_modes,
+            "tools": reg.tools,
+            "events": reg.events,
+            "prompt_contexts": reg.prompt_contexts,
+            "capabilities": reg.capabilities,
+            "config": reg.config,
         }))
         .map_err(|e| HostError(format!("reflection: {e}")))
     }
@@ -751,6 +974,30 @@ fn cleanup_plugin(reg: &mut Registry, id: &str) {
         reg.modes.remove(&name);
         reg.enabled_modes.remove(&name);
     }
+    // S1：模型可见工具 / 通用事件订阅 / prompt 上下文也随插件一起回收。
+    let tool_names: Vec<String> = reg
+        .tools
+        .iter()
+        .filter(|(_, meta)| meta.owner == id)
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in tool_names {
+        reg.tools.remove(&name);
+    }
+    let tokens: Vec<u64> = reg
+        .event_tokens
+        .iter()
+        .filter(|(_, (_, owner))| owner.as_str() == id)
+        .map(|(token, _)| *token)
+        .collect();
+    for token in tokens {
+        reg.event_tokens.remove(&token);
+    }
+    for subs in reg.events.values_mut() {
+        subs.retain(|s| s.owner != id);
+    }
+    reg.events.retain(|_, subs| !subs.is_empty());
+    reg.prompt_contexts.retain(|entry| entry.owner != id);
 }
 
 impl Default for SchemeHost {
@@ -804,5 +1051,180 @@ mod tests {
             .call("core:render-markdown", vec![sval("**hi**".into())])
             .unwrap();
         assert_eq!(html, "<p><strong>hi</strong></p>\n");
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // S1：模型可见工具 / 通用事件 / prompt 上下文 / 能力与配置
+    // ——————————————————————————————————————————————————————————
+
+    #[test]
+    fn model_visible_tool_is_registered_and_invoked() {
+        let mut host = SchemeHost::new();
+        host.eval(r##"
+          (define (plugin:echo-args args) (string-append "echo:" args))
+          (core:register-tool "t" "demo.echo" "Echo args back" "{\"type\":\"object\"}" "plugin:echo-args")
+        "##)
+        .unwrap();
+
+        let out = host.run_tool("demo.echo", "{\"x\":1}").unwrap();
+        assert_eq!(out, "echo:{\"x\":1}");
+
+        // 工具清单带描述与参数 schema（宿主据此喂给模型）。
+        let catalog: serde_json::Value =
+            serde_json::from_str(&host.tool_catalog_json().unwrap()).unwrap();
+        let tool = &catalog[0];
+        assert_eq!(tool["name"], "demo.echo");
+        assert_eq!(tool["description"], "Echo args back");
+        assert_eq!(tool["parameters"], "{\"type\":\"object\"}");
+
+        // 未知工具是错误，不是静默空。
+        assert!(host.run_tool("demo.missing", "{}").is_err());
+    }
+
+    #[test]
+    fn event_subscribe_publish_and_unsubscribe() {
+        let mut host = SchemeHost::new();
+        host.eval(
+            r#"
+          (define (plugin:on-a payload) (string-append "[a] " payload))
+          (define (plugin:on-b payload) (string-append "[b] " payload))
+          (core:on-event "t" "compose" "plugin:on-a")
+          (core:on-event "t" "compose" "plugin:on-b")
+        "#,
+        )
+        .unwrap();
+
+        let out = host.publish_event("compose", "hi");
+        assert_eq!(out.len(), 2);
+        assert!(out.contains(&"[a] hi".to_string()));
+        assert!(out.contains(&"[b] hi".to_string()));
+
+        let token: String = host
+            .call(
+                "core:on-event",
+                vec![
+                    sval("t".into()),
+                    sval("compose".into()),
+                    sval("plugin:on-a".into()),
+                ],
+            )
+            .unwrap();
+        assert!(token.starts_with("tok:"));
+        let off: String = host
+            .call("core:off-event", vec![sval("t".into()), sval(token)])
+            .unwrap();
+        assert!(off.starts_with("ok:"));
+
+        // 反注册后订阅数减一；错 owner 不能反注册别人的订阅。
+        assert_eq!(host.publish_event("compose", "hi").len(), 2);
+        let wrong: String = host
+            .call(
+                "core:off-event",
+                vec![sval("other".into()), sval("tok:999".into())],
+            )
+            .unwrap();
+        assert!(wrong.starts_with("ERR:"));
+    }
+
+    #[test]
+    fn event_handler_error_is_isolated() {
+        let mut host = SchemeHost::new();
+        host.eval(
+            r#"
+          (define (plugin:boom payload) (car 1))
+          (define (plugin:fine payload) "ok")
+          (core:on-event "t" "x" "plugin:boom")
+          (core:on-event "t" "x" "plugin:fine")
+        "#,
+        )
+        .unwrap();
+        let out = host.publish_event("x", "p");
+        assert_eq!(out.len(), 2);
+        assert!(out[0].starts_with("ERR:"));
+        assert_eq!(out[1], "ok");
+    }
+
+    #[test]
+    fn prompt_context_add_list_remove() {
+        let mut host = SchemeHost::new();
+        host.eval(r##"(core:add-prompt-context "t" "{\"hint\":\"hi\"}")"##)
+            .unwrap();
+        let list = host.prompt_context_json().unwrap();
+        assert!(list.contains("hint"));
+
+        // 同 owner 重复声明 = 覆盖，不堆叠。
+        host.eval(r##"(core:add-prompt-context "t" "{\"hint\":\"hi2\"}")"##)
+            .unwrap();
+        assert_eq!(
+            host.prompt_context_json().unwrap().matches("hint").count(),
+            1
+        );
+
+        let removed: String = host
+            .call("core:remove-prompt-context", vec![sval("t".into())])
+            .unwrap();
+        assert_eq!(removed, "ok");
+        assert_eq!(host.prompt_context_json().unwrap(), "[]");
+    }
+
+    #[test]
+    fn capability_probe_and_config_read() {
+        let mut host = SchemeHost::new();
+        let granted: bool = host
+            .call(
+                "core:has-capability?",
+                vec![sval("core:render-markdown".into())],
+            )
+            .unwrap();
+        assert!(granted);
+
+        let missing: bool = host
+            .call("core:has-capability?", vec![sval("fs:write".into())])
+            .unwrap();
+        assert!(!missing);
+
+        // 宿主可以事后授予能力，Scheme 立刻看得到。
+        host.register_capability("fs:list");
+        let later: bool = host
+            .call("core:has-capability?", vec![sval("fs:list".into())])
+            .unwrap();
+        assert!(later);
+
+        host.set_config("ui.theme", "dark");
+        let theme: String = host
+            .call("core:config", vec![sval("ui.theme".into())])
+            .unwrap();
+        assert_eq!(theme, "dark");
+        // 缺失键返回空串（DSH 式"缺服务降级不崩"），不报错。
+        let absent: String = host
+            .call("core:config", vec![sval("ui.absent".into())])
+            .unwrap();
+        assert_eq!(absent, "");
+    }
+
+    #[test]
+    fn plugin_disable_cleans_tools_events_and_prompt_context() {
+        let mut host = SchemeHost::new();
+        let manifest = r#"
+id = "s1-plugin"
+version = "0.1.0"
+entry = "main.scm"
+capabilities = []
+provides = ["plugin:tool-fn"]
+"#;
+        let source = r#"
+(define (plugin:tool-fn args) args)
+(define (plugin:on-ev payload) payload)
+(core:register-tool "s1-plugin" "s1.tool" "Tool" "{}" "plugin:tool-fn")
+(core:on-event "s1-plugin" "s1.event" "plugin:on-ev")
+(core:add-prompt-context "s1-plugin" "{\"x\":1}")
+"#;
+        host.load_plugin(manifest, source).unwrap();
+        assert_eq!(host.list_tools().len(), 1);
+
+        host.disable_plugin("s1-plugin").unwrap();
+        assert!(host.list_tools().is_empty());
+        assert!(host.publish_event("s1.event", "p").is_empty());
+        assert_eq!(host.prompt_context_json().unwrap(), "[]");
     }
 }

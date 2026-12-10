@@ -5,6 +5,8 @@ pub const PLUGIN_A_MANIFEST: &str = include_str!("../../plugins/message-formatti
 pub const PLUGIN_A_SOURCE: &str = include_str!("../../plugins/message-formatting/main.scm");
 pub const PLUGIN_B_MANIFEST: &str = include_str!("../../plugins/message-processing/manifest.toml");
 pub const PLUGIN_B_SOURCE: &str = include_str!("../../plugins/message-processing/main.scm");
+pub const PLUGIN_C_MANIFEST: &str = include_str!("../../plugins/message-tools/manifest.toml");
+pub const PLUGIN_C_SOURCE: &str = include_str!("../../plugins/message-tools/main.scm");
 
 pub fn run_demo() -> Result<(), String> {
     let mut host = scheme_host::SchemeHost::new();
@@ -215,6 +217,80 @@ pub fn run_demo() -> Result<(), String> {
         "POC-08 全部卸载后插件列表清空",
         host.list_plugins().is_empty(),
         format!("{:?}", host.list_plugins()),
+    );
+
+    // ——————————————————————————————————————————————————————————
+    // S1：模型可见工具 / 通用事件 / prompt 上下文 / 能力探测 / 配置
+    // ——————————————————————————————————————————————————————————
+    host.load_plugin(PLUGIN_C_MANIFEST, PLUGIN_C_SOURCE)
+        .map_err(|e| format!("load C: {e}"))?;
+
+    let tool_out = host
+        .run_tool("message.summarize", "{\"text\":\"hi\"}")
+        .map_err(|e| format!("run tool: {e}"))?;
+    let tool_catalog = host
+        .tool_catalog_json()
+        .map_err(|e| format!("tool catalog: {e}"))?;
+    check(
+        "S1 模型可见工具注册并执行（DSH ctx.tools 对等面）",
+        tool_out == "[tool] {\"text\":\"hi\"}"
+            && tool_catalog.contains("message.summarize")
+            && tool_catalog.contains("Summarize a message payload"),
+        format!(
+            "{tool_out} | {}",
+            &tool_catalog[..tool_catalog.len().min(120)]
+        ),
+    );
+
+    let event_out = host.publish_event("message-compose", "hi");
+    check(
+        "S1 通用事件订阅与发布（DSH ctx.on 对等面）",
+        event_out == vec!["[event] hi".to_string()],
+        format!("{event_out:?}"),
+    );
+
+    let prompt_ctx = host
+        .prompt_context_json()
+        .map_err(|e| format!("prompt context: {e}"))?;
+    check(
+        "S1 prompt 上下文贡献（DSH systemPrompt.context 对等面）",
+        prompt_ctx.contains("message-tools") && prompt_ctx.contains("source"),
+        prompt_ctx.clone(),
+    );
+
+    let capability_report = host
+        .call_string("plugin:capabilities-report", vec![])
+        .map_err(|e| format!("capability report: {e}"))?;
+    check(
+        "S1 能力探测与缺服务降级（DSH ctx.inject 对等面）",
+        capability_report == "markdown:yes fs:no",
+        format!("report={capability_report}"),
+    );
+
+    host.set_config("ui.theme", "dark");
+    let theme = host
+        .call_string("core:config", vec!["ui.theme".into()])
+        .map_err(|e| format!("config: {e}"))?;
+    let absent = host
+        .call_string("core:config", vec!["ui.absent".into()])
+        .map_err(|e| format!("config absent: {e}"))?;
+    check(
+        "S1 宿主配置读取（缺键返回空串，不报错）",
+        theme == "dark" && absent.is_empty(),
+        format!("theme={theme} absent={absent:?}"),
+    );
+
+    host.unload_plugin("message-tools")
+        .map_err(|e| format!("unload C: {e}"))?;
+    let tools_after = host.list_tools();
+    let events_after = host.publish_event("message-compose", "hi");
+    let prompt_after = host
+        .prompt_context_json()
+        .map_err(|e| format!("prompt context after: {e}"))?;
+    check(
+        "S1 卸载清理（工具/事件订阅/prompt 上下文一并回收）",
+        tools_after.is_empty() && events_after.is_empty() && prompt_after == "[]",
+        format!("tools={tools_after:?} events={events_after:?} prompt={prompt_after}"),
     );
 
     let failed = checks.iter().filter(|(_, ok, _)| !ok).count();
