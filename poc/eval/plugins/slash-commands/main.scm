@@ -4,20 +4,21 @@
 ;;   /help  → {"action":"show-help","commands":[<宿主命令表>]}
 ;;   候选   → "/help 帮助" / "/clear 清理上下文"（label 与 insert_text 同 Rust）
 ;;
-;; 只用 Steel 确定可用的原语：string-append / string-length / substring / string=? / string<=?
+;; 只用 Steel 确定可用的原语：string-append / string-length / substring /
+;; string=? / = / > / + / #t / #f，不用 let/define-in-body/set!（Steel 解析不过）。
 
-;; needle 是否出现在 haystack 里（不依赖 string-contains?）。
+;; needle 是否出现在 haystack 里（纯递归，pos 作参数）。
+(define (scan-contains needle haystack pos)
+  (if (> pos (- (string-length haystack) (string-length needle)))
+      #f
+      (if (string=? (substring haystack pos (+ pos (string-length needle))) needle)
+          #t
+          (scan-contains needle haystack (+ pos 1)))))
+
 (define (contains needle haystack)
-  (if (string-length needle) 0
+  (if (= (string-length needle) 0)
       #t
-      (let ((pos 0))
-        (define (scan)
-          (if (> pos (- (string-length haystack) (string-length needle)))
-              #f
-              (if (string=? (substring haystack pos (+ pos (string-length needle))) needle)
-                  #t
-                  (begin (set! pos (+ pos 1)) (scan)))))
-        (scan))))
+      (scan-contains needle haystack 0)))
 
 (define (plugin:slash-clear args)
   "{\"action\":\"clear-draft\"}")
