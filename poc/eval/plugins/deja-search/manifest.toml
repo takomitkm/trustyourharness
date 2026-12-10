@@ -1,0 +1,6 @@
+id = "deja-search"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = []
+capabilities = []
+provides = ["plugin:deja-init", "plugin:deja-version", "plugin:deja-search"]

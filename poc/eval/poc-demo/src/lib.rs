@@ -372,6 +372,71 @@ pub fn run_demo() -> Result<(), String> {
         format!("{file_candidates:?}"),
     );
 
+    // ——————————————————————————————————————————————————————————
+    // S3：attachment-tools / deja-search 的 Scheme 版
+    // ——————————————————————————————————————————————————————————
+    host.load_plugin(
+        include_str!("../../plugins/attachment-tools/manifest.toml"),
+        include_str!("../../plugins/attachment-tools/main.scm"),
+    )
+    .map_err(|e| format!("load attachment-tools: {e}"))?;
+    host.load_plugin(
+        include_str!("../../plugins/deja-search/manifest.toml"),
+        include_str!("../../plugins/deja-search/main.scm"),
+    )
+    .map_err(|e| format!("load deja-search: {e}"))?;
+
+    let alt = host
+        .run_command(
+            "attachment.alt.set",
+            vec!["{\"assetId\":\"a1\",\"alt\":\"desc\"}".into()],
+        )
+        .map_err(|e| format!("attachment.alt: {e}"))?;
+    check(
+        "S3 Scheme attachment.alt.set（Rust CORE 产补丁）",
+        alt.contains("\"alt\":\"desc\"") && alt.contains("a1"),
+        alt.clone(),
+    );
+
+    let moved = host
+        .run_command(
+            "attachment.move.forward",
+            vec![
+                "{\"assetId\":\"a1\",\"order\":[{\"nodeId\":\"n0\",\"assetId\":\"a0\"},{\"nodeId\":\"n1\",\"assetId\":\"a1\"},{\"nodeId\":\"n2\",\"assetId\":\"a2\"}]}"
+                    .into(),
+            ],
+        )
+        .map_err(|e| format!("attachment.move: {e}"))?;
+    check(
+        "S3 Scheme attachment.move.forward（钳制/边界在 CORE）",
+        moved.contains("\"removeFrom\":1") && moved.contains("\"insertAt\":2"),
+        moved.clone(),
+    );
+
+    let card_views = host.views_for_slot("attachment.card.tools");
+    let body_views = host.views_for_slot("attachment.card.body");
+    check(
+        "S3 Scheme 附件 UI 视图贡献（按 order 排序）",
+        card_views.len() == 3 && body_views.len() == 1 && card_views[0].label == "压缩/原图",
+        format!("card={} body={}", card_views.len(), body_views.len()),
+    );
+
+    let deja_state = host
+        .call_string("plugin:deja-init", vec![])
+        .map_err(|e| format!("deja init: {e}"))?;
+    let deja_consistent = deja_state == "registered" || deja_state == "skip";
+    let tool_names = host.list_tools();
+    let deja_tool_ok = if deja_state == "registered" {
+        tool_names.contains(&"deja.session_search".to_string())
+    } else {
+        !tool_names.contains(&"deja.session_search".to_string())
+    };
+    check(
+        "S3 Scheme deja-search 降级纪律（缺二进制诚实缺席，有则补模型可见工具）",
+        deja_consistent && deja_tool_ok,
+        format!("state={deja_state} tools={tool_names:?}"),
+    );
+
     let failed = checks.iter().filter(|(_, ok, _)| !ok).count();
     for (name, ok, detail) in &checks {
         println!(

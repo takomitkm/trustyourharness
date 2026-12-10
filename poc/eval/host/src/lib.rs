@@ -455,6 +455,87 @@ impl SchemeHost {
             serde_json::to_string(&reg.completion_sources.values().collect::<Vec<_>>())
                 .unwrap_or_default()
         });
+
+        // ——————————————————————————————————————————————————————————
+        // S3：attachment-tools / deja-search 的 B 类能力绑定
+        // ——————————————————————————————————————————————————————————
+
+        self.register_fn(
+            "core:attachment-alt",
+            move |payload_json: String| -> Result<String, String> {
+                let payload: serde_json::Value = serde_json::from_str(&payload_json)
+                    .map_err(|e| format!("attachment-alt payload: {e}"))?;
+                let out = poc_attachment_core::set_alt(&payload)?;
+                serde_json::to_string(&out).map_err(|e| e.to_string())
+            },
+        );
+        self.register_fn(
+            "core:attachment-toggle",
+            move |payload_json: String| -> Result<String, String> {
+                let payload: serde_json::Value = serde_json::from_str(&payload_json)
+                    .map_err(|e| format!("attachment-toggle payload: {e}"))?;
+                let out = poc_attachment_core::toggle_send_as_file(&payload)?;
+                serde_json::to_string(&out).map_err(|e| e.to_string())
+            },
+        );
+        self.register_fn(
+            "core:attachment-move",
+            move |payload_json: String, direction: i64| -> Result<String, String> {
+                let payload: serde_json::Value = serde_json::from_str(&payload_json)
+                    .map_err(|e| format!("attachment-move payload: {e}"))?;
+                let out = poc_attachment_core::move_attachment(&payload, direction)?;
+                serde_json::to_string(&out).map_err(|e| e.to_string())
+            },
+        );
+
+        let r = self.registry.clone();
+        self.register_fn(
+            "core:register-view",
+            move |owner: String,
+                  slot: String,
+                  component: String,
+                  label: String,
+                  action: String,
+                  order: i64|
+                  -> String {
+                let mut reg = lock(&r);
+                reg.views
+                    .entry(slot.clone())
+                    .or_default()
+                    .push(registry::ViewMeta {
+                        owner,
+                        slot,
+                        component,
+                        label,
+                        action,
+                        order,
+                    });
+                "ok".to_string()
+            },
+        );
+        let r = self.registry.clone();
+        self.register_fn("core:list-views", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.views).unwrap_or_default()
+        });
+
+        self.register_fn("core:deja-resolve", move || -> String {
+            match poc_deja_core::resolve_deja() {
+                Some(path) => path.to_string_lossy().to_string(),
+                None => String::new(), // 诚实缺席：空串 = 能力不可用，不伪造
+            }
+        });
+        self.register_fn(
+            "core:deja-run",
+            move |args_json: String| -> Result<String, String> {
+                let args: Vec<String> =
+                    serde_json::from_str(&args_json).map_err(|e| format!("deja-run args: {e}"))?;
+                let bin = poc_deja_core::resolve_deja()
+                    .ok_or_else(|| "deja not available".to_string())?;
+                let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+                poc_deja_core::run(&bin, &refs)
+            },
+        );
     }
 
     /// 运行时求值；返回最后一个值（无值返回 void）。
@@ -889,6 +970,22 @@ impl SchemeHost {
             .collect()
     }
 
+    /// 按槽位取 UI 视图贡献（已按 order 排序）。
+    pub fn views_for_slot(&self, slot: &str) -> Vec<registry::ViewMeta> {
+        let mut views = lock(&self.registry)
+            .views
+            .get(slot)
+            .cloned()
+            .unwrap_or_default();
+        views.sort_by_key(|v| v.order);
+        views
+    }
+
+    /// deja 能力是否真实可用（诚实缺席探测）。
+    pub fn deja_available(&self) -> bool {
+        poc_deja_core::resolve_deja().is_some()
+    }
+
     /// 发布一个事件：逐个调用订阅者的 Scheme 函数；单个订阅者出错不打断其余。
     pub fn publish_event(&mut self, event: &str, payload: &str) -> Vec<String> {
         let handlers = {
@@ -954,6 +1051,7 @@ impl SchemeHost {
             "capabilities": reg.capabilities,
             "config": reg.config,
             "completion_sources": reg.completion_sources,
+            "views": reg.views,
         }))
         .map_err(|e| HostError(format!("reflection: {e}")))
     }
@@ -1119,6 +1217,10 @@ fn cleanup_plugin(reg: &mut Registry, id: &str) {
     reg.prompt_contexts.retain(|entry| entry.owner != id);
     reg.completion_sources
         .retain(|_, source| source.owner != id);
+    for views in reg.views.values_mut() {
+        views.retain(|v| v.owner != id);
+    }
+    reg.views.retain(|_, views| !views.is_empty());
 }
 
 impl Default for SchemeHost {
@@ -1434,5 +1536,43 @@ provides = ["plugin:tool-fn"]
             .reflection_json()
             .unwrap()
             .contains("completion_sources"));
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // S3：attachment-core / deja-core 能力
+    // ——————————————————————————————————————————————————————————
+
+    #[test]
+    fn s3_attachment_patch_and_view_registration() {
+        let mut host = SchemeHost::new();
+        let out = host
+            .call_string(
+                "core:attachment-alt",
+                vec!["{\"assetId\":\"a1\",\"alt\":\"desc\"}".into()],
+            )
+            .unwrap();
+        assert!(out.contains("desc"));
+
+        host.eval(
+            r#"
+(define (plugin:noop payload) payload)
+(core:register-view "p" "attachment.card.tools" "button" "前移" "attachment.move.backward" 20)
+(core:register-view "p" "attachment.card.tools" "button" "后移" "attachment.move.forward" 30)
+"#,
+        )
+        .unwrap();
+        let views = host.views_for_slot("attachment.card.tools");
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].label, "前移"); // 按 order 排序
+        assert_eq!(views[1].label, "后移");
+    }
+
+    #[test]
+    fn s3_deja_probe_is_honest() {
+        let host = SchemeHost::new();
+        // 只断言一致性：探测说有 → 真能 resolve；没有也不伪装有。
+        let available = host.deja_available();
+        let probe: String = host.call("core:deja-resolve", Vec::new()).unwrap();
+        assert_eq!(available, !probe.is_empty());
     }
 }

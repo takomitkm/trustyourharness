@@ -9,6 +9,8 @@ steel-core = "=0.8.3"
 poc-markdown-core = { path = "../markdown-core" }
 poc-editor-core = { path = "../editor-core" }
 poc-fs-core = { path = "../fs-core" }
+poc-attachment-core = { path = "../attachment-core" }
+poc-deja-core = { path = "../deja-core" }
 composer-intake = { path = "../../../components/chat-composer/crates/composer-intake" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

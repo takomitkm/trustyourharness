@@ -1,0 +1,6 @@
+id = "attachment-tools"
+version = "0.1.0"
+entry = "main.scm"
+dependencies = []
+capabilities = []
+provides = ["plugin:attachment-alt", "plugin:attachment-toggle", "plugin:attachment-forward", "plugin:attachment-backward"]

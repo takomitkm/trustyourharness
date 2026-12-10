@@ -101,6 +101,12 @@ jobs:
       - name: FS capability tests
         working-directory: poc/eval
         run: cargo test -p poc-fs-core
+      - name: Attachment capability tests
+        working-directory: poc/eval
+        run: cargo test -p poc-attachment-core
+      - name: Deja capability tests
+        working-directory: poc/eval
+        run: cargo test -p poc-deja-core
       - name: Scheme Host unit tests
         working-directory: poc/eval
         run: cargo test -p scheme-host

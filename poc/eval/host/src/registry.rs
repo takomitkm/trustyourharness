@@ -75,6 +75,17 @@ pub struct EventSubscription {
     pub function: String,
 }
 
+/// UI 视图贡献（DSH 插件的 slot 贡献对等面）。
+#[derive(Clone, Debug, Serialize)]
+pub struct ViewMeta {
+    pub owner: String,
+    pub slot: String,
+    pub component: String,
+    pub label: String,
+    pub action: String,
+    pub order: i64,
+}
+
 /// 补全候选源（DSH 的 completion source 对等面）：trigger 与 Scheme 函数。
 #[derive(Clone, Debug, Serialize)]
 pub struct CompletionSourceMeta {
@@ -145,4 +156,6 @@ pub struct Registry {
     // ——— S2：3 个最轻插件的能力面 ———
     /// 补全候选源（owner/name → 元数据）。
     pub completion_sources: BTreeMap<String, CompletionSourceMeta>,
+    /// UI 视图贡献（owner/slot → 列表）。
+    pub views: BTreeMap<String, Vec<ViewMeta>>,
 }
