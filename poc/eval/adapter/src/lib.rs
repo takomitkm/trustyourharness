@@ -209,7 +209,10 @@ impl SchemeComposerAdapter {
 
         let sources = ctx.get::<CompletionSources>().expect("just provided");
         if let Some(value) = doc.get("completion_sources") {
-            for entry in entries(value) {
+            // 按注册序号恢复插件装载顺序（Rust 版顺序 = 注册顺序；BTreeMap 按 key 会打乱）。
+            let mut ordered = entries(value);
+            ordered.sort_by_key(|entry| entry["seq"].as_u64().unwrap_or(u64::MAX));
+            for entry in ordered {
                 let key = entry["key"].as_str().unwrap_or("");
                 let trigger = entry["trigger"].as_str().unwrap_or("");
                 let function = entry["function"].as_str().unwrap_or("");

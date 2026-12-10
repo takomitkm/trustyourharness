@@ -3,7 +3,6 @@ mod tests {
     use crate::{SchemeComposerAdapter, HOST};
     use composer_plugin_api::{Commands, CompletionSources, PromptContext, Slots, TriggerKind};
     use scheme_host::SchemeHost;
-    use serde_json::Value;
 
     fn host_with_plugins() -> SchemeHost {
         let mut host = SchemeHost::new();

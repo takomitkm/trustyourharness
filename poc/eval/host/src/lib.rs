@@ -479,6 +479,8 @@ impl SchemeHost {
                     return format!("ERR: completion source already registered: {key}");
                 }
                 let owner_clone = owner.clone();
+                reg.next_completion_seq += 1;
+                let seq = reg.next_completion_seq;
                 reg.completion_sources.insert(
                     key.clone(),
                     registry::CompletionSourceMeta {
@@ -487,6 +489,7 @@ impl SchemeHost {
                         name: name.clone(),
                         trigger,
                         function,
+                        seq,
                     },
                 );
                 format!("ok:{name}")

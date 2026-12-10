@@ -94,6 +94,9 @@ pub struct CompletionSourceMeta {
     pub name: String,
     pub trigger: String,
     pub function: String,
+    /// 注册序号：BTreeMap 按 key 排序会打乱插件装载顺序（Rust 版是注册顺序），
+    /// 消费方（adapter）按 seq 升序恢复。
+    pub seq: u64,
 }
 
 /// 发送前的系统提示上下文贡献（DSH `ctx.systemPrompt.context` 对等面）。
@@ -156,6 +159,8 @@ pub struct Registry {
     // ——— S2：3 个最轻插件的能力面 ———
     /// 补全候选源（owner/name → 元数据）。
     pub completion_sources: BTreeMap<String, CompletionSourceMeta>,
+    /// 下一个补全源注册序号。
+    pub next_completion_seq: u64,
     /// UI 视图贡献（owner/slot → 列表）。
     pub views: BTreeMap<String, Vec<ViewMeta>>,
 }
