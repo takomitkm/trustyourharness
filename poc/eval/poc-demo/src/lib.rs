@@ -313,10 +313,10 @@ pub fn run_demo() -> Result<(), String> {
     .map_err(|e| format!("load file-completion: {e}"))?;
 
     let wc = host
-        .run_command("wordcount.current", vec!["one two".into()])
+        .run_command("wordcount.current", vec!["{\"text\":\"one two\"}".into()])
         .map_err(|e| format!("wordcount: {e}"))?;
     let wc_fmt = host
-        .run_command("wordcount.format", vec!["one two".into()])
+        .run_command("wordcount.format", vec!["{\"text\":\"one two\"}".into()])
         .map_err(|e| format!("wordcount format: {e}"))?;
     check(
         "S2 Scheme word-count 命令（JSON 消费面 + 人读格式）",
@@ -359,14 +359,17 @@ pub fn run_demo() -> Result<(), String> {
         format!("{sources:?}"),
     );
 
-    // 文件候选源：未配白名单根时降级为空（DSH 缺服务不崩纪律）。
-    let file_candidates = host
-        .call_completion_source("file-completion/files", "@", "x")
+    // 文件候选源：与 Rust 契约一致（5 项静态清单，大小写不敏感 contains）。
+    let file_all = host
+        .call_completion_source("file-completion/files", "@", "")
+        .map_err(|e| format!("file candidates: {e}"))?;
+    let file_proj = host
+        .call_completion_source("file-completion/files", "@", "proj")
         .map_err(|e| format!("file candidates: {e}"))?;
     check(
-        "S2 Scheme file-completion 缺根时降级为空（不崩）",
-        file_candidates.is_empty(),
-        format!("{file_candidates:?}"),
+        "S2 Scheme file-completion 候选（5 项 + 过滤缩窄，与 Rust 一致）",
+        file_all.len() == 5 && file_proj == vec!["project-docs.md".to_string()],
+        format!("all={file_all:?} proj={file_proj:?}"),
     );
 
     // ——————————————————————————————————————————————————————————

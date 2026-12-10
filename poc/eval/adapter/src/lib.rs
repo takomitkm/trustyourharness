@@ -104,12 +104,26 @@ fn make_completion_source(
                 let raw = host
                     .call_string(function, vec![query.to_string()])
                     .unwrap_or_default();
-                let values: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+                // 两种形状：纯字符串（label=insert_text）或
+                // {label, insert_text} 对象（@ 引用要写回 @ 前缀，label 不带）。
+                let values: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
                 values
                     .into_iter()
-                    .map(|label| CandidateDto {
-                        insert_text: label.clone(),
-                        label,
+                    .filter_map(|value| match value {
+                        Value::String(label) => Some(CandidateDto {
+                            insert_text: label.clone(),
+                            label,
+                        }),
+                        Value::Object(map) => {
+                            let label = map.get("label")?.as_str()?.to_string();
+                            let insert_text = map
+                                .get("insert_text")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(&label)
+                                .to_string();
+                            Some(CandidateDto { label, insert_text })
+                        }
+                        _ => None,
                     })
                     .collect()
             })

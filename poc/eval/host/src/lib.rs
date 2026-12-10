@@ -378,6 +378,32 @@ impl SchemeHost {
             reg.capabilities.contains(&name)
         });
 
+        // 13.4 对拍：Rust 候选过滤是 to_lowercase().contains()；
+        // Scheme 侧没有稳定的 lowercase 原语，口径下沉为 B 类绑定。
+        self.register_fn(
+            "core:string-contains-ci",
+            move |haystack: String, needle: String| -> bool {
+                haystack.to_lowercase().contains(&needle.to_lowercase())
+            },
+        );
+        // 命令 payload 是 JSON 对象（app-web 传 {"text": ...}）；Scheme 插件按字段取值，
+        // 与 Rust CommandHandler 的 payload.get(...) 同语义。
+        self.register_fn(
+            "core:json-field",
+            move |payload: String, key: String| -> String {
+                serde_json::from_str::<serde_json::Value>(&payload)
+                    .ok()
+                    .and_then(|v| v.get(&key).and_then(|x| x.as_str()).map(str::to_string))
+                    .unwrap_or_default()
+            },
+        );
+
+        // attachment-tools 的 Rust 版是大小写敏感的 name.contains(query)。
+        self.register_fn(
+            "core:string-contains",
+            move |haystack: String, needle: String| -> bool { haystack.contains(&needle) },
+        );
+
         let r = self.registry.clone();
         self.register_fn("core:config", move |key: String| -> String {
             let reg = lock(&r);
@@ -976,8 +1002,21 @@ impl SchemeHost {
             source.function.clone()
         };
         let result = self.call_string(&function, vec![prefix.to_string()])?;
-        serde_json::from_str(&result)
-            .map_err(|e| HostError(format!("completion source {name} result: {e}")))
+        // 两种形状：纯字符串，或 {"label","insert_text"}（@ 引用要写回 @ 前缀）。
+        // Host API 只回 label 列表；需要 insert_text 的消费方（adapter）直接读原始 JSON。
+        let values: Vec<serde_json::Value> = serde_json::from_str(&result)
+            .map_err(|e| HostError(format!("completion source {name} result: {e}")))?;
+        Ok(values
+            .into_iter()
+            .filter_map(|value| match value {
+                serde_json::Value::String(label) => Some(label),
+                serde_json::Value::Object(map) => map
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                _ => None,
+            })
+            .collect())
     }
 
     pub fn list_completion_sources(&self) -> Vec<String> {
@@ -1611,7 +1650,10 @@ provides = ["plugin:tool-fn"]
         // Rust plugins/word-count::WordCount 契约：
         //   invoke({"text": s}) -> Ok({chars, words})，缺 text -> Err("缺少 text")
         let out = host
-            .call_string("plugin:word-count", vec!["hello brave world".into()])
+            .call_string(
+                "plugin:word-count",
+                vec!["{\"text\":\"hello brave world\"}".into()],
+            )
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["chars"], 17);
@@ -1619,7 +1661,7 @@ provides = ["plugin:tool-fn"]
 
         // 同输入 → 同错误（行为保真，不是值相等就完）
         let err = host
-            .call_string("plugin:word-count", vec!["".into()])
+            .call_string("plugin:word-count", vec!["{\"text\":\"\"}".into()])
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&err).unwrap();
         assert_eq!(v["chars"], 0);
@@ -1673,10 +1715,14 @@ provides = ["plugin:tool-fn"]
             include_str!("../../plugins/file-completion/main.scm"),
         )
         .unwrap();
-        // 未配白名单根 -> 空（Rust 在真实宿主会列文件；POC 只证触发与降级一致）
-        let cands = host
-            .call_completion_source("file-completion/files", "@", "@")
+        // Rust 契约：5 项静态清单；空 query 恒返回全部，"proj" 缩窄到 1 项。
+        let all = host
+            .call_completion_source("file-completion/files", "@", "")
             .unwrap();
-        assert!(cands.is_empty());
+        assert_eq!(all.len(), 5);
+        let proj = host
+            .call_completion_source("file-completion/files", "@", "proj")
+            .unwrap();
+        assert_eq!(proj, vec!["project-docs.md".to_string()]);
     }
 }

@@ -1,12 +1,12 @@
-;; Scheme 版 word-count（迁移自 Rust plugins/word-count；13.4 对拍对齐输出形状）。
-;; Rust 版返回 {chars, words}——Scheme 版经 core:editor-stats-brief 取同样两字段，
-;; 保证「相同输入产生相同领域结果」。人读格式仍给 wordcount.format。
+;; Scheme 版 word-count（迁移自 Rust plugins/word-count）。
+;; 13.4 对拍：命令 payload 是 JSON（app-web 传 {"text": ...}），与 Rust 一致取 text 字段，
+;; 返回 {chars, words} 两字段（不是 4 字段）。人读格式另给 wordcount.format。
 
-(define (plugin:word-count args)
-  (core:editor-stats-brief args))
+(define (plugin:word-count payload)
+  (core:editor-stats-brief (core:json-field payload "text")))
 
-(define (plugin:word-count-format args)
-  (core:format-editor-stats args))
+(define (plugin:word-count-format payload)
+  (core:format-editor-stats (core:json-field payload "text")))
 
 (core:register-function "word-count" "plugin:word-count" "Word/char stats as JSON")
 (core:register-function "word-count" "plugin:word-count-format" "Human-readable stats")
