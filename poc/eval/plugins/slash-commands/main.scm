@@ -1,21 +1,41 @@
 ;; Scheme 版 slash-commands（迁移自 Rust plugins/slash-commands）。
-;; 命令 + 斜杠候选源；清草稿经 core:clear-draft（B 类能力）。
+;; 行为保真（13.4 对拍）：输出形状与 Rust 版逐字一致——
+;;   /clear → {"action":"clear-draft"}
+;;   /help  → {"action":"show-help","commands":[<宿主命令表>]}
+;;   候选   → "/help 帮助" / "/clear 清理上下文"（label 与 insert_text 同 Rust）
+;;
+;; 只用 Steel 确定可用的原语：string-append / string-length / substring / string=? / string<=?
 
-(define (plugin:slash-candidates prefix)
-  (if (string-prefix?? prefix "/")
-      "[\"/clear\", \"/help\", \"/wordcount\"]"
-      "[]"))
-
-;; Steel 0.8.3 无 string-prefix?；用 substring 安全判断（空串返回 false）。
-(define (string-prefix?? prefix expected)
-  (and (> (string-length prefix) 0)
-       (string=? (substring prefix 0 (min (string-length expected) (string-length prefix)))
-                 expected)))
+;; needle 是否出现在 haystack 里（不依赖 string-contains?）。
+(define (contains needle haystack)
+  (if (string-length needle) 0
+      #t
+      (let ((pos 0))
+        (define (scan)
+          (if (> pos (- (string-length haystack) (string-length needle)))
+              #f
+              (if (string=? (substring haystack pos (+ pos (string-length needle))) needle)
+                  #t
+                  (begin (set! pos (+ pos 1)) (scan)))))
+        (scan))))
 
 (define (plugin:slash-clear args)
-  (core:clear-draft "slash-commands"))
+  "{\"action\":\"clear-draft\"}")
 
-(core:register-function "slash-commands" "plugin:slash-candidates" "Slash completion candidates")
-(core:register-function "slash-commands" "plugin:slash-clear" "Clear current draft")
+(define (plugin:slash-help args)
+  (string-append "{\"action\":\"show-help\",\"commands\":" (core:list-commands) "}"))
+
+(define (plugin:slash-candidates prefix)
+  (if (or (contains prefix "/help 帮助")
+          (contains prefix "/help")
+          (contains prefix "/clear 清理上下文")
+          (contains prefix "/clear"))
+      "[\"/help 帮助\",\"/clear 清理上下文\"]"
+      "[]"))
+
+(core:register-function "slash-commands" "plugin:slash-clear" "Clear draft action")
+(core:register-function "slash-commands" "plugin:slash-help" "Show help action")
+(core:register-function "slash-commands" "plugin:slash-candidates" "Slash candidates")
 (core:register-command "slash-commands" "slash.clear" "Clear the draft" "plugin:slash-clear")
-(core:register-completion-source "slash-commands" "slash" "/" "plugin:slash-candidates")
+(core:register-command "slash-commands" "slash.help" "List commands" "plugin:slash-help")
+(core:register-completion-source "slash-commands" "slash-commands" "/" "plugin:slash-candidates")

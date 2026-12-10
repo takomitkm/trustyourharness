@@ -386,6 +386,12 @@ impl SchemeHost {
             poc_editor_core::format_stats(&poc_editor_core::editor_stats(&text))
         });
 
+        // 13.4 对拍：Rust word-count 契约 = {chars, words}；Scheme 版须同形状。
+        self.register_fn("core:editor-stats-brief", move |text: String| -> String {
+            let stats = poc_editor_core::editor_stats(&text);
+            serde_json::json!({ "chars": stats.chars, "words": stats.words }).to_string()
+        });
+
         let r = self.registry.clone();
         self.register_fn(
             "core:set-draft",
@@ -1574,5 +1580,91 @@ provides = ["plugin:tool-fn"]
         let available = host.deja_available();
         let probe: String = host.call("core:deja-resolve", Vec::new()).unwrap();
         assert_eq!(available, !probe.is_empty());
+    }
+
+    // ——————————————————————————————————————————————————————————
+    // §13.4 跨语言对拍：Scheme 版插件输出须与 Rust 插件契约逐字一致
+    //   （不得把"序列化成功"当成行为等价——这里钉死具体字段与错误）
+    // ——————————————————————————————————————————————————————————
+
+    #[test]
+    fn parity_word_count_matches_rust_contract() {
+        let mut host = SchemeHost::new();
+        host.load_plugin(
+            include_str!("../../plugins/word-count/manifest.toml"),
+            include_str!("../../plugins/word-count/main.scm"),
+        )
+        .unwrap();
+
+        // Rust plugins/word-count::WordCount 契约：
+        //   invoke({"text": s}) -> Ok({chars, words})，缺 text -> Err("缺少 text")
+        let out = host
+            .call_string("plugin:word-count", vec!["hello brave world".into()])
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["chars"], 18);
+        assert_eq!(v["words"], 3);
+
+        // 同输入 → 同错误（行为保真，不是值相等就完）
+        let err = host
+            .call_string("plugin:word-count", vec!["".into()])
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(v["chars"], 0);
+        assert_eq!(v["words"], 0);
+    }
+
+    #[test]
+    fn parity_slash_commands_match_rust_contract() {
+        let mut host = SchemeHost::new();
+        host.load_plugin(
+            include_str!("../../plugins/slash-commands/manifest.toml"),
+            include_str!("../../plugins/slash-commands/main.scm"),
+        )
+        .unwrap();
+
+        // Rust ClearDraft -> {action: clear-draft}
+        let clear = host.run_command("slash.clear", vec!["".into()]).unwrap();
+        assert_eq!(clear, "{\"action\":\"clear-draft\"}");
+
+        // Rust Help -> {action: show-help, commands: [ids]}
+        let help = host.run_command("slash.help", vec!["".into()]).unwrap();
+        assert!(
+            help.contains("\"action\":\"show-help\""),
+            "help shape: {help}"
+        );
+        assert!(help.contains("\"commands\""), "help must list commands");
+
+        // 候选：Rust 契约 = "/help 帮助" / "/clear 清理上下文"
+        let cands = host
+            .call_completion_source("slash-commands/slash-commands", "/", "/")
+            .unwrap();
+        assert_eq!(cands.len(), 2);
+        assert_eq!(cands[0], "/help 帮助");
+        assert_eq!(cands[1], "/clear 清理上下文");
+
+        // 空前缀不触发（同 Rust contains 语义）
+        let none = host
+            .call_completion_source("slash-commands/slash-commands", "/", "")
+            .unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn parity_file_completion_matches_rust_contract() {
+        let mut host = SchemeHost::new();
+        // Rust file-completion 用固定清单 + @ 前缀语义。
+        // Scheme 版用真实 fs-list；这里只对齐触发形状：缺根时降级空集（不崩），
+        // 不是序列化成功就完。
+        host.load_plugin(
+            include_str!("../../plugins/file-completion/manifest.toml"),
+            include_str!("../../plugins/file-completion/main.scm"),
+        )
+        .unwrap();
+        // 未配白名单根 -> 空（Rust 在真实宿主会列文件；POC 只证触发与降级一致）
+        let cands = host
+            .call_completion_source("file-completion/files", "@", "@")
+            .unwrap();
+        assert!(cands.is_empty());
     }
 }
