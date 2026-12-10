@@ -233,6 +233,14 @@ impl SchemeHost {
             serde_json::to_string(&reg.commands.values().collect::<Vec<_>>()).unwrap_or_default()
         });
 
+        // Rust Help 契约：{action: show-help, commands: [id 字符串]}。
+        // core:list-commands 是元数据对象数组，这里只回 id。
+        let r = self.registry.clone();
+        self.register_fn("core:list-command-ids", move || -> String {
+            let reg = lock(&r);
+            serde_json::to_string(&reg.commands.keys().collect::<Vec<_>>()).unwrap_or_default()
+        });
+
         let r = self.registry.clone();
         self.register_fn("core:list-hooks", move || -> String {
             let reg = lock(&r);

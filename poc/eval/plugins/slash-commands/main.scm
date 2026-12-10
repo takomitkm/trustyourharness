@@ -24,7 +24,7 @@
   "{\"action\":\"clear-draft\"}")
 
 (define (plugin:slash-help args)
-  (string-append "{\"action\":\"show-help\",\"commands\":" (core:list-commands) "}"))
+  (string-append "{\"action\":\"show-help\",\"commands\":" (core:list-command-ids) "}"))
 
 (define (plugin:slash-candidates prefix)
   (if (or (contains prefix "/help 帮助")
